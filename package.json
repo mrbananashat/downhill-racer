@@ -1,0 +1,18 @@
+{
+  "name": "ridgeline",
+  "private": true,
+  "version": "0.1.0",
+  "description": "RIDGELINE – 3D downhill mountain biking game (Three.js + Vite)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.1"
+  }
+}

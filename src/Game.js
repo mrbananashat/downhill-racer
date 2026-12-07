@@ -1,0 +1,285 @@
+import * as THREE from 'three';
+import { CONFIG, detectQuality } from './config.js';
+import { createRenderer, ResolutionScaler } from './core/Renderer.js';
+import { Input } from './core/Input.js';
+import { World } from './world/World.js';
+import { BikeModel, HALF_WHEELBASE } from './bike/BikeModel.js';
+import { BikeController } from './bike/BikeController.js';
+import { ChaseCamera } from './camera/ChaseCamera.js';
+import { Dust } from './effects/Dust.js';
+import { UI } from './ui/UI.js';
+import { clamp, wrapAngle } from './utils/math.js';
+
+const PHYSICS_STEP = 1 / 120;
+const BEST_KEY = `ridgeline.best.${CONFIG.trail.id}`;
+
+/**
+ * Top-level game: owns the renderer, world, bike and UI, and runs the
+ * state machine: loading → menu → countdown → playing → finished.
+ */
+export class Game {
+  constructor() {
+    this.quality = detectQuality();
+    this.ui = new UI();
+    this.input = new Input();
+    this.renderer = createRenderer(document.getElementById('canvas-root'), this.quality);
+    this.scaler = new ResolutionScaler(this.renderer, this.quality.maxPixelRatio);
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.25, 7000);
+    this.state = 'loading';
+    this.clock = new THREE.Clock();
+    this.tmp = new THREE.Vector3();
+    this.tmp2 = new THREE.Vector3();
+    window.addEventListener('resize', () => this.onResize());
+  }
+
+  async init() {
+    this.world = new World(this.scene, this.renderer, this.quality);
+    await this.world.build((p, label) => this.ui.setLoading(p, label));
+
+    this.bikeModel = new BikeModel();
+    this.scene.add(this.bikeModel.root);
+    this.bike = new BikeController(this.world);
+    this.chase = new ChaseCamera(this.camera, this.world);
+    this.dust = new Dust(this.scene);
+
+    this.input.bindTouch(document.getElementById('touch'));
+    this.input.on('pause', () => this.togglePause());
+    this.input.on('restart', () => {
+      if (this.state === 'playing' || this.state === 'paused' || this.state === 'finished' || this.state === 'countdown') this.startRun();
+    });
+    this.ui.bind({
+      ride: () => this.startRun(),
+      resume: () => this.togglePause(),
+      restart: () => this.startRun(),
+      menu: () => this.toMenu(),
+      pause: () => this.togglePause(),
+    });
+
+    this.resetBike();
+    this.bikeModel.update(0, this.bike);
+    this.chase.orbit(0, this.bike);
+    this.renderer.compile(this.scene, this.camera);
+
+    this.ui.ready({
+      trailName: CONFIG.trail.name,
+      length: this.raceLength(),
+      jumps: this.world.jumps.list.length,
+      best: this.loadBest(),
+    });
+    this.toMenu();
+    this.renderer.setAnimationLoop(() => this.frame());
+  }
+
+  raceLength() {
+    return (this.world.finishIndex - CONFIG.startIndex) * this.world.track.ds;
+  }
+
+  resetBike() {
+    this.bike.reset(CONFIG.startIndex, 0);
+    this.bike.events.length = 0;
+  }
+
+  // ---------------------------------------------------------------- states
+
+  toMenu() {
+    this.state = 'menu';
+    this.resetBike();
+    this.ui.clearToasts();
+    this.ui.countdown('');
+    this.ui.setBest(this.loadBest());
+    this.ui.screen('menu');
+  }
+
+  startRun() {
+    this.resetBike();
+    this.stats = { time: 0, topSpeed: 0, maxAir: 0, crashes: 0 };
+    this.countdownTime = 3;
+    this.lastCount = null;
+    this.respawnTimer = 0;
+    this.finishTimer = 0;
+    this.state = 'countdown';
+    this.ui.clearToasts();
+    this.ui.screen(null);
+    this.chase.snap(this.bike);
+  }
+
+  togglePause() {
+    if (this.state === 'playing' || this.state === 'countdown') {
+      this.pausedFrom = this.state;
+      this.state = 'paused';
+      this.ui.screen('pause');
+    } else if (this.state === 'paused') {
+      this.state = this.pausedFrom;
+      this.ui.screen(null);
+      this.clock.getDelta(); // don't simulate the paused time
+    }
+  }
+
+  finish() {
+    this.state = 'finished';
+    this.finishTimer = 0;
+    const best = this.loadBest();
+    const isBest = !best || this.stats.time < best;
+    if (isBest) localStorage.setItem(BEST_KEY, String(this.stats.time));
+    this.finalStats = { ...this.stats, best: isBest ? this.stats.time : best, isBest };
+    this.ui.toast('Finish!', 'big', '', 1.6);
+  }
+
+  loadBest() {
+    const v = parseFloat(localStorage.getItem(BEST_KEY));
+    return Number.isFinite(v) ? v : null;
+  }
+
+  // ---------------------------------------------------------------- loop
+
+  frame() {
+    const dt = Math.min(this.clock.getDelta(), 0.05);
+    const bike = this.bike;
+
+    switch (this.state) {
+      case 'menu':
+        this.bikeModel.update(dt, bike);
+        this.chase.orbit(dt, bike);
+        break;
+
+      case 'countdown': {
+        this.countdownTime -= dt;
+        const n = Math.ceil(this.countdownTime);
+        if (n !== this.lastCount) {
+          this.lastCount = n;
+          this.ui.countdown(n > 0 ? String(n) : 'GO!');
+          if (n <= 0) setTimeout(() => this.state === 'playing' && this.ui.countdown(''), 700);
+        }
+        if (this.countdownTime <= 0) this.state = 'playing';
+        this.input.controls(); // discard input during the countdown
+        this.bikeModel.update(dt, bike);
+        this.chase.update(dt, bike);
+        break;
+      }
+
+      case 'playing':
+      case 'finished':
+        this.simulate(dt);
+        this.bikeModel.update(dt, bike);
+        this.chase.update(dt, bike);
+        break;
+
+      case 'paused':
+      default:
+        break;
+    }
+
+    if (this.state !== 'paused') {
+      this.world.update(dt, this.camera, this.tmp.copy(bike.pos).addScaledVector(this.forward(), 12));
+      this.dust.update(dt, this.renderer, this.camera);
+    }
+    if (this.state === 'playing' || this.state === 'finished' || this.state === 'countdown' || this.state === 'paused') {
+      this.ui.updateHUD({
+        speed: bike.speed,
+        distance: clamp((bike.trackIndex - CONFIG.startIndex) * this.world.track.ds, 0, this.raceLength()),
+        total: this.raceLength(),
+        time: this.stats?.time ?? 0,
+      });
+    }
+    this.renderer.render(this.scene, this.camera);
+    this.scaler.update(dt);
+  }
+
+  forward() {
+    return this.tmp2.set(Math.sin(this.bike.moveYaw), 0, Math.cos(this.bike.moveYaw));
+  }
+
+  /** Runs fixed-size physics steps and reacts to bike events. */
+  simulate(dt) {
+    const bike = this.bike;
+    const playing = this.state === 'playing';
+    let controls = this.input.controls();
+
+    if (!playing) {
+      // After the finish line: coast to a stop, steering along the trail.
+      const T = this.world.track;
+      const want = T.yaw[Math.min(T.count - 1, bike.trackIndex + 6)];
+      controls = { steer: clamp(wrapAngle(bike.moveYaw - want) * 2, -1, 1), pedal: false, brake: true, drift: false, jump: false };
+      this.finishTimer += dt;
+      if (this.finishTimer > 2.2 && this.ui.el.results.classList.contains('hidden')) {
+        this.ui.showResults(this.finalStats);
+      }
+    }
+
+    const steps = Math.ceil(dt / PHYSICS_STEP);
+    const h = dt / steps;
+    for (let s = 0; s < steps; s++) {
+      bike.update(h, controls);
+      controls.jump = false;
+    }
+
+    if (playing && !bike.crashed) this.stats.time += dt;
+    if (playing) {
+      this.stats.topSpeed = Math.max(this.stats.topSpeed, bike.speed);
+      if (bike.trackIndex >= this.world.finishIndex && !bike.crashed) this.finish();
+    }
+
+    // Crash → short pause → fade → respawn on the trail.
+    if (bike.crashed && playing) {
+      this.respawnTimer += dt;
+      if (this.respawnTimer > 1.5 && !this.fading) {
+        this.fading = true;
+        this.ui.fade(true);
+        setTimeout(() => {
+          bike.respawn();
+          this.chase.snap(bike);
+          this.respawnTimer = 0;
+          this.fading = false;
+          this.ui.fade(false);
+        }, 260);
+      }
+    }
+
+    for (const e of bike.events) this.handleEvent(e);
+    bike.events.length = 0;
+    this.emitDust(dt);
+  }
+
+  handleEvent(e) {
+    if (e.type === 'land') {
+      this.chase.addShake(clamp(e.impact * 0.07, 0, 0.6));
+      if (this.state === 'playing') this.stats.maxAir = Math.max(this.stats.maxAir, e.airTime);
+      if (e.airTime > 0.45) {
+        this.ui.toast(`Air ${e.airTime.toFixed(1)}s`, e.quality === 'clean' ? 'good' : '', e.quality === 'clean' ? 'Clean landing' : 'Sketchy!');
+      }
+      const p = this.bike.pos;
+      this.dust.emit(p, this.tmp.set(0, 0.6, 0), Math.min(40, 8 + e.impact * 4), 1.4, 0.9, 1.4);
+    } else if (e.type === 'crash') {
+      if (this.state === 'playing') this.stats.crashes++;
+      this.chase.addShake(0.85);
+      this.ui.toast(e.reason, 'big', '', 1.3);
+      this.dust.emit(this.bike.pos, this.tmp.set(0, 1, 0), 45, 1.5, 1.1, 1.6);
+    }
+  }
+
+  /** Dust from the rear tyre – more when braking or drifting. */
+  emitDust(dt) {
+    const bike = this.bike;
+    if (bike.airborne || bike.offTrack || bike.speed < 4) return;
+    let rate = bike.speed * 0.9;
+    if (bike.braking) rate *= 2.5;
+    if (bike.drifting) rate *= 4;
+    this.dustAcc = (this.dustAcc || 0) + rate * dt;
+    const count = Math.floor(this.dustAcc);
+    if (count <= 0) return;
+    this.dustAcc -= count;
+    const fx = Math.sin(bike.yaw);
+    const fz = Math.cos(bike.yaw);
+    const origin = this.tmp.set(bike.pos.x - fx * HALF_WHEELBASE, bike.pos.y + 0.05, bike.pos.z - fz * HALF_WHEELBASE);
+    const side = bike.drifting ? -bike.steer * 3 : 0;
+    const vel = new THREE.Vector3(-fx * bike.speed * 0.15 - fz * side, 0.5, -fz * bike.speed * 0.15 + fx * side);
+    this.dust.emit(origin, vel, count, 0.3, bike.drifting ? 0.9 : 0.55, 1.1);
+  }
+
+  onResize() {
+    this.camera.aspect = window.innerWidth / window.innerHeight;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+}

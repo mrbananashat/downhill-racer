@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0d1420" />
+    <title>RIDGELINE</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="canvas-root"></div>
+
+      <!-- In-game HUD -->
+      <div id="hud" class="hidden">
+        <div class="hud-top">
+          <div class="hud-card hud-progress">
+            <div class="hud-label" id="hud-trail">Pine Hollow</div>
+            <div class="bar"><div class="fill" id="hud-progress"></div></div>
+            <div class="hud-dist"><span id="hud-dist">0</span><small> / <span id="hud-total">0</span> m</small></div>
+          </div>
+          <div class="hud-card hud-time">
+            <div class="hud-label">Time</div>
+            <div class="hud-value" id="hud-time">0:00.0</div>
+          </div>
+        </div>
+        <div class="hud-speed">
+          <div class="speed-value" id="hud-speed">0</div>
+          <div class="speed-unit">km/h</div>
+        </div>
+        <button class="hud-pause" id="btn-hud-pause" aria-label="Pause">II</button>
+        <div id="countdown"></div>
+        <div id="toasts"></div>
+      </div>
+
+      <!-- Touch controls (only shown on touch devices) -->
+      <div id="touch" class="hidden">
+        <div class="touch-left">
+          <button data-action="left" aria-label="Steer left">◀</button>
+          <button data-action="right" aria-label="Steer right">▶</button>
+        </div>
+        <div class="touch-right">
+          <button data-action="drift" class="small">DRIFT</button>
+          <button data-action="brake" class="small">BRAKE</button>
+          <button data-action="pedal" class="small">PEDAL</button>
+          <button data-action="jump" class="big">JUMP</button>
+        </div>
+      </div>
+
+      <!-- Main menu -->
+      <div id="menu" class="overlay">
+        <div class="menu-panel">
+          <div class="logo">
+            <svg viewBox="0 0 120 40" class="logo-mark" aria-hidden="true">
+              <path d="M2 36 L34 8 L48 20 L66 4 L118 36" fill="none" stroke="currentColor" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" />
+            </svg>
+            <h1>RIDGELINE</h1>
+            <p class="tagline">Downhill Mountain Biking</p>
+          </div>
+          <div class="trail-card">
+            <div class="trail-name">Trail 01 · <span id="menu-trail">Pine Hollow</span></div>
+            <div class="trail-meta">Alpine Forest · <span id="menu-length">–</span> m · <span id="menu-jumps">–</span> kickers</div>
+            <div class="trail-best">Personal best: <span id="menu-best">—</span></div>
+          </div>
+          <div id="loading">
+            <div class="bar"><div class="fill" id="loading-fill"></div></div>
+            <div class="loading-label" id="loading-label">Loading…</div>
+          </div>
+          <button id="btn-ride" class="btn primary" disabled>Ride</button>
+          <div class="controls-help">
+            <div><kbd>W</kbd> / <kbd>↑</kbd> Pedal</div>
+            <div><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd> Steer · spin in the air</div>
+            <div><kbd>S</kbd> / <kbd>↓</kbd> Brake</div>
+            <div><kbd>Space</kbd> Bunny hop</div>
+            <div><kbd>Shift</kbd> + steer Drift</div>
+            <div><kbd>Esc</kbd> Pause · <kbd>R</kbd> Restart</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pause -->
+      <div id="pause" class="overlay hidden">
+        <div class="menu-panel compact">
+          <h2>Paused</h2>
+          <button id="btn-resume" class="btn primary">Resume</button>
+          <button id="btn-restart" class="btn">Restart run</button>
+          <button id="btn-menu" class="btn ghost">Main menu</button>
+        </div>
+      </div>
+
+      <!-- Results -->
+      <div id="results" class="overlay hidden">
+        <div class="menu-panel compact">
+          <div class="results-kicker">Run complete</div>
+          <div class="results-time" id="res-time">0:00.0</div>
+          <div class="results-pb" id="res-pb"></div>
+          <div class="results-grid">
+            <div><span>Top speed</span><b id="res-speed">0 km/h</b></div>
+            <div><span>Longest air</span><b id="res-air">0.0 s</b></div>
+            <div><span>Crashes</span><b id="res-crashes">0</b></div>
+            <div><span>Personal best</span><b id="res-best">—</b></div>
+          </div>
+          <button id="btn-again" class="btn primary">Ride again</button>
+          <button id="btn-results-menu" class="btn ghost">Main menu</button>
+        </div>
+      </div>
+
+      <div id="fade"></div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

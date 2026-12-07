@@ -1,0 +1,286 @@
+import * as THREE from 'three';
+import { CONFIG } from '../config.js';
+import { clamp, damp, lerp, wrapAngle } from '../utils/math.js';
+import { HALF_WHEELBASE } from './BikeModel.js';
+
+const G = CONFIG.bike.gravity;
+
+/**
+ * Arcade bike physics.
+ *
+ * The bike moves in the direction `moveYaw` at `speed`, while gravity along
+ * the slope, pedalling, braking and drag change the speed. Height follows the
+ * ground until the ground drops away faster than gravity can pull the bike
+ * down – that is what launches you off kickers and crests.
+ *
+ * Emits events (land, crash) that the game reacts to.
+ */
+export class BikeController {
+  constructor(world) {
+    this.world = world;
+    this.pos = new THREE.Vector3();
+    this.events = [];
+    this.near = { i: 0, dist: 0, lat: 0 };
+    this.suspension = { front: 0.04, rear: 0.04, vf: 0, vr: 0 };
+    this.reset(CONFIG.startIndex, 0);
+  }
+
+  /** Places the bike on the trail at station `i`, facing downhill. */
+  reset(i, speed) {
+    const T = this.world.track;
+    this.pos.set(T.px[i], 0, T.pz[i]);
+    this.yaw = this.moveYaw = T.yaw[i];
+    this.speed = speed;
+    this.vy = 0;
+    this.airborne = false;
+    this.airTime = 0;
+    this.crashed = false;
+    this.crashTime = 0;
+    this.steer = 0;
+    this.lean = 0;
+    this.slip = 0;
+    this.drifting = false;
+    this.braking = false;
+    this.pedalling = false;
+    this.offTrack = false;
+    this.landingCrouch = 0;
+    this.jumpBuffer = 0;
+    this.trackIndex = i;
+    this.lat = 0;
+    const g = this.sampleGround();
+    this.pos.y = g.mid;
+    this.pitch = g.pitch;
+    this.prevGround = g.mid;
+    this.prevWheel = [g.front, g.rear];
+    this.prevWheelVy = [0, 0];
+    Object.assign(this.suspension, { front: 0.04, rear: 0.04, vf: 0, vr: 0 });
+  }
+
+  /** Respawns on the trail a little behind where things went wrong. */
+  respawn() {
+    this.reset(Math.max(CONFIG.startIndex, this.trackIndex - 8), 6);
+  }
+
+  /** Ground heights under both wheels (using the bike's facing). */
+  sampleGround() {
+    const fx = Math.sin(this.yaw);
+    const fz = Math.cos(this.yaw);
+    const w = this.world;
+    const front = w.groundHeight(this.pos.x + fx * HALF_WHEELBASE, this.pos.z + fz * HALF_WHEELBASE);
+    const rear = w.groundHeight(this.pos.x - fx * HALF_WHEELBASE, this.pos.z - fz * HALF_WHEELBASE);
+    return { front, rear, mid: (front + rear) / 2, pitch: Math.atan2(rear - front, HALF_WHEELBASE * 2) };
+  }
+
+  /**
+   * Advances the simulation by dt seconds.
+   * @param {object} c controls: { steer -1..1, pedal, brake, drift, jump }
+   */
+  update(dt, c) {
+    if (this.crashed) {
+      this.updateCrash(dt);
+      return;
+    }
+    const T = this.world.track;
+    this.steer = damp(this.steer, c.steer, 9, dt);
+    if (c.jump) this.jumpBuffer = 0.15;
+    this.jumpBuffer -= dt;
+
+    const fx = Math.sin(this.moveYaw);
+    const fz = Math.cos(this.moveYaw);
+
+    if (!this.airborne) {
+      // --- Speed -----------------------------------------------------------
+      const w = this.world;
+      const ahead = w.groundHeight(this.pos.x + fx * 0.6, this.pos.z + fz * 0.6);
+      const behind = w.groundHeight(this.pos.x - fx * 0.6, this.pos.z - fz * 0.6);
+      const slope = (ahead - behind) / 1.2;
+      let acc = (-G * slope) / Math.sqrt(1 + slope * slope);
+
+      // Auto-pedal when slow so the bike always keeps rolling downhill.
+      this.pedalling = c.pedal || (this.speed < 5 && !c.brake);
+      if (this.pedalling) acc += (c.pedal ? 5.5 : 3) * clamp(1 - this.speed / 15, 0, 1);
+      this.braking = c.brake && this.speed > 0.5;
+      if (this.braking) acc -= 8.5;
+
+      const off = this.offTrack ? 1 : 0;
+      acc -= 0.3 + 0.0032 * this.speed * this.speed + off * (1.4 + 0.012 * this.speed * this.speed);
+
+      this.drifting = c.drift && this.speed > 7 && Math.abs(c.steer) > 0.2;
+      if (this.drifting) acc -= 2.2;
+
+      this.speed = clamp(this.speed + acc * dt, 0, CONFIG.bike.maxSpeed);
+
+      // --- Steering --------------------------------------------------------
+      const grip = this.drifting ? 1.6 : 1;
+      const rate = lerp(2.3, 1.05, clamp(this.speed / 24, 0, 1)) * clamp(this.speed / 2.5, 0, 1) * grip;
+      this.moveYaw -= this.steer * rate * dt;
+      // While drifting the rear steps out, so the bike faces into the turn.
+      this.slip = damp(this.slip, this.drifting ? -this.steer * 0.5 : 0, this.drifting ? 5 : 8, dt);
+      this.yaw = this.moveYaw + this.slip;
+
+      // --- Lean ------------------------------------------------------------
+      const leanTarget = this.steer * clamp(this.speed / 9, 0, 1) * (this.drifting ? 0.75 : 0.55);
+      this.lean = damp(this.lean, leanTarget, 7, dt);
+    } else {
+      // In the air: A/D spins the bike (tricks come later), drag is tiny.
+      // Steering still held from before take-off doesn't spin: release and
+      // press again to start a spin.
+      this.airTime += dt;
+      if (Math.abs(c.steer) < 0.1) this.airSteerLock = false;
+      if (!this.airSteerLock) this.yaw -= c.steer * 3.4 * dt;
+      this.slip = wrapAngle(this.yaw - this.moveYaw);
+      this.speed -= 0.0012 * this.speed * this.speed * dt;
+      this.lean = damp(this.lean, 0, 3, dt);
+      this.pedalling = false;
+      this.braking = false;
+      this.drifting = false;
+    }
+
+    // --- Horizontal movement -------------------------------------------------
+    this.pos.x += Math.sin(this.moveYaw) * this.speed * dt;
+    this.pos.z += Math.cos(this.moveYaw) * this.speed * dt;
+
+    // --- Vertical movement ---------------------------------------------------
+    const g = this.sampleGround();
+    this.vy -= G * dt;
+    this.pos.y += this.vy * dt;
+
+    if (!this.airborne && g.mid - this.pos.y > 0.55 && this.speed > 3) {
+      // Ground jumped up in front of us (side of a kicker, a rock face).
+      this.crash('Clipped it!');
+      return;
+    }
+
+    if (this.pos.y <= g.mid) {
+      if (this.airborne) this.land(g);
+      this.pos.y = g.mid;
+      this.vy = (g.mid - this.prevGround) / dt;
+    } else if (!this.airborne) {
+      // Ground falls away: stick to it over small undulations, otherwise fly.
+      if (this.pos.y - g.mid < 0.1 + this.speed * 0.004) {
+        this.pos.y = g.mid;
+        this.vy = (g.mid - this.prevGround) / dt;
+      } else {
+        this.takeOff(c);
+      }
+    }
+    // Bunny hop.
+    if (!this.airborne && this.jumpBuffer > 0) {
+      this.vy = Math.max(this.vy, 0) + 4.6;
+      this.pos.y += 0.02;
+      this.takeOff(c);
+      this.jumpBuffer = 0;
+    }
+    this.prevGround = g.mid;
+
+    // --- Pitch -----------------------------------------------------------------
+    if (this.airborne) {
+      // Nose follows the arc of the jump.
+      this.pitch = damp(this.pitch, -Math.atan2(this.vy, Math.max(this.speed, 1)) * 0.7, 2.5, dt);
+    } else {
+      this.pitch = damp(this.pitch, g.pitch, 18, dt);
+    }
+
+    this.updateSuspension(dt, g);
+    this.landingCrouch = damp(this.landingCrouch, 0, 3, dt);
+
+    // --- Where are we on the trail? ----------------------------------------------
+    T.nearestLocal(this.pos.x, this.pos.z, this.trackIndex, 30, this.near);
+    this.trackIndex = this.near.i;
+    this.lat = this.near.lat;
+    this.offTrack = Math.abs(this.lat) > T.halfWidth + 0.5 && this.world.jumps.heightAt(this.pos.x, this.pos.z) === 0;
+    if (this.near.dist > 45) {
+      this.crash('Off course');
+      return;
+    }
+
+    // --- Obstacles -----------------------------------------------------------------
+    const hit = this.world.hitObstacle(this.pos.x, this.pos.z, 0.35);
+    if (hit) {
+      if (this.speed > 5) {
+        this.crash('Bailed!');
+      } else {
+        // Slow bump: push the bike out of the obstacle.
+        const dx = this.pos.x - hit.x;
+        const dz = this.pos.z - hit.z;
+        const d = Math.hypot(dx, dz) || 1;
+        this.pos.x = hit.x + (dx / d) * (hit.r + 0.36);
+        this.pos.z = hit.z + (dz / d) * (hit.r + 0.36);
+        this.speed *= 0.3;
+      }
+    }
+  }
+
+  takeOff(c) {
+    this.airborne = true;
+    this.airTime = 0;
+    this.airSteerLock = Math.abs(c.steer) > 0.1;
+  }
+
+  land(g) {
+    const impact = Math.max(0, -this.vy);
+    const yawErr = Math.abs(wrapAngle(this.yaw - this.moveYaw));
+    const pitchErr = Math.abs(this.pitch - g.pitch);
+    const airTime = this.airTime;
+    this.airborne = false;
+
+    if ((airTime > 0.25 && yawErr > 1.25) || pitchErr > 0.9) {
+      this.crash('Bad landing');
+      return;
+    }
+    let quality = 'clean';
+    if (yawErr > 0.5) {
+      quality = 'sketchy';
+      this.speed *= 0.75;
+    }
+    // Carry the new facing into the travel direction (spins realign the bike).
+    this.moveYaw = this.yaw - clamp(wrapAngle(this.yaw - this.moveYaw), -0.25, 0.25);
+    this.slip = wrapAngle(this.yaw - this.moveYaw);
+
+    this.suspension.vf += impact * 0.09;
+    this.suspension.vr += impact * 0.11;
+    this.landingCrouch = clamp(impact * 0.05, 0, 0.45);
+    this.events.push({ type: 'land', airTime, impact, quality });
+  }
+
+  /** Spring-damper per wheel, excited by bumps under each tyre. */
+  updateSuspension(dt, g) {
+    const s = this.suspension;
+    const wheels = [g.front, g.rear];
+    for (let k = 0; k < 2; k++) {
+      const wheelVy = (wheels[k] - this.prevWheel[k]) / dt;
+      const dv = clamp(wheelVy - this.prevWheelVy[k], -6, 6);
+      this.prevWheel[k] = wheels[k];
+      this.prevWheelVy[k] = wheelVy;
+      const key = k === 0 ? 'front' : 'rear';
+      const vkey = k === 0 ? 'vf' : 'vr';
+      if (!this.airborne) s[vkey] += dv * 0.35;
+      const rest = this.airborne ? 0 : 0.04 + (this.braking && k === 0 ? 0.03 : 0);
+      s[vkey] += (-180 * (s[key] - rest) - 16 * s[vkey]) * dt;
+      s[key] = clamp(s[key] + s[vkey] * dt, -0.01, 0.19);
+    }
+  }
+
+  crash(reason) {
+    if (this.crashed) return;
+    this.crashed = true;
+    this.crashTime = 0;
+    this.crashSide = this.lean >= 0 ? 1 : -1;
+    this.airborne = false;
+    this.events.push({ type: 'crash', reason });
+  }
+
+  /** The bike slides and topples over; the game respawns it after a moment. */
+  updateCrash(dt) {
+    this.crashTime += dt;
+    this.speed = Math.max(0, this.speed - 14 * dt);
+    this.pos.x += Math.sin(this.moveYaw) * this.speed * dt;
+    this.pos.z += Math.cos(this.moveYaw) * this.speed * dt;
+    const g = this.sampleGround();
+    this.pos.y = damp(this.pos.y, g.mid, 10, dt);
+    this.lean = damp(this.lean, this.crashSide * 1.45, 6, dt);
+    this.yaw += this.crashSide * this.speed * 0.08 * dt;
+    this.pitch = damp(this.pitch, g.pitch, 5, dt);
+    this.pedalling = false;
+  }
+}

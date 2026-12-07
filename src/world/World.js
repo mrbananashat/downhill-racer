@@ -1,0 +1,151 @@
+import * as THREE from 'three';
+import { CONFIG } from '../config.js';
+import { createNoise2D, mulberry32 } from '../utils/noise.js';
+import { nextFrame } from '../utils/math.js';
+import { Track } from './Track.js';
+import { Terrain, buildFarTerrain } from './Terrain.js';
+import { createTextures } from './Textures.js';
+import { createTerrainMaterial, addTriplanar, sharedUniforms } from './materials.js';
+import { buildTrailSurface } from './TrailSurface.js';
+import { Jumps } from './Jumps.js';
+import { Vegetation } from './Vegetation.js';
+import { createSkyDome, createEnvironment, SKY } from './Sky.js';
+import { buildMountains } from './Mountains.js';
+import { Lighting } from './Lighting.js';
+import { buildGate } from './Gates.js';
+
+/**
+ * Builds and owns everything in the environment: trail, terrain, forest,
+ * sky, lighting. Also answers physics questions (ground height, obstacles).
+ */
+export class World {
+  constructor(scene, renderer, quality) {
+    this.scene = scene;
+    this.renderer = renderer;
+    this.quality = quality;
+  }
+
+  /** Generates the world step by step, reporting progress for the loading bar. */
+  async build(onProgress) {
+    const rng = mulberry32(CONFIG.seed);
+    const noise = createNoise2D(mulberry32(CONFIG.seed + 1));
+    const scene = this.scene;
+
+    // The natural mountainside: a long descent, a valley, and layered noise.
+    this.natural = (x, z) => {
+      const valley = (0.0016 * x * x) / (1 + Math.abs(x) / 120);
+      return (
+        0.19 * z +
+        valley +
+        noise(x / 260, z / 260) * 26 +
+        noise(x / 95 + 13, z / 95) * 8 +
+        noise(x / 32, z / 32 + 7) * 2
+      );
+    };
+
+    onProgress(0.05, 'Mixing paints');
+    await nextFrame();
+    this.textures = createTextures(CONFIG.seed + 2, this.quality.textureSize);
+
+    onProgress(0.2, 'Surveying the trail');
+    await nextFrame();
+    this.track = new Track({ rng, length: CONFIG.trail.length, halfWidth: CONFIG.trail.halfWidth });
+    this.track.computeProfile(this.natural);
+
+    onProgress(0.3, 'Sculpting the mountain');
+    await nextFrame();
+    const terrainMat = createTerrainMaterial(this.textures);
+    this.terrain = new Terrain({
+      track: this.track,
+      natural: this.natural,
+      material: terrainMat,
+      ...CONFIG.terrain,
+    });
+    scene.add(this.terrain.group);
+    const far = buildFarTerrain({ natural: this.natural, inner: this.terrain, material: terrainMat });
+    scene.add(far.mesh);
+
+    onProgress(0.5, 'Digging the trail');
+    await nextFrame();
+    const jumpMat = addTriplanar(
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 }),
+      this.textures.dirt.map,
+      0.3
+    );
+    this.jumps = new Jumps({ track: this.track, terrain: this.terrain, rng, material: jumpMat });
+    scene.add(this.jumps.group);
+    scene.add(buildTrailSurface({ track: this.track, terrain: this.terrain, textures: this.textures, noise }));
+
+    onProgress(0.6, 'Planting the forest');
+    await nextFrame();
+    this.vegetation = new Vegetation({
+      track: this.track,
+      terrain: this.terrain,
+      jumps: this.jumps,
+      rng,
+      noise,
+      textures: this.textures,
+      quality: this.quality,
+      farBounds: far.bounds,
+    });
+    scene.add(this.vegetation.group);
+
+    onProgress(0.85, 'Raising the peaks');
+    await nextFrame();
+    this.sky = createSkyDome();
+    scene.add(this.sky);
+    scene.environment = createEnvironment(this.renderer, this.sky);
+    scene.environmentIntensity = 0.55;
+    scene.fog = new THREE.FogExp2(SKY.horizon, 0.0013);
+
+    const mid = Math.floor(this.track.count / 2);
+    scene.add(
+      buildMountains({
+        noise,
+        center: new THREE.Vector3(this.track.px[mid], 0, this.track.pz[mid]),
+        baseY: this.track.height[mid] - 40,
+      })
+    );
+
+    this.lighting = new Lighting(scene, this.quality);
+
+    // Start and finish arches.
+    this.startGateIndex = CONFIG.startIndex + 7;
+    this.finishIndex = this.track.count - 40;
+    scene.add(buildGate({ track: this.track, terrain: this.terrain, i: this.startGateIndex, text: 'RIDGELINE', style: 'start' }));
+    scene.add(buildGate({ track: this.track, terrain: this.terrain, i: this.finishIndex, text: 'FINISH', style: 'finish' }));
+
+    onProgress(1, 'Ready');
+  }
+
+  /** Height of everything you can ride on (terrain + jumps) at (x, z). */
+  groundHeight(x, z) {
+    return this.terrain.heightAt(x, z) + this.jumps.heightAt(x, z);
+  }
+
+  /**
+   * Returns the first obstacle within `radius` of (x, z), or null.
+   */
+  hitObstacle(x, z, radius) {
+    let hit = null;
+    this.vegetation.colliders.query(x, z, (o) => {
+      const dx = x - o.x;
+      const dz = z - o.z;
+      const r = o.r + radius;
+      if (dx * dx + dz * dz < r * r) {
+        hit = o;
+        return true;
+      }
+      return false;
+    });
+    return hit;
+  }
+
+  /** Per-frame updates: wind, sky, and the sun's shadow box. */
+  update(dt, camera, focus) {
+    sharedUniforms.uTime.value += dt;
+    this.sky.material.uniforms.uTime.value = sharedUniforms.uTime.value;
+    this.sky.position.copy(camera.position);
+    this.lighting.update(focus);
+  }
+}

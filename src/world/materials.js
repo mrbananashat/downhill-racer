@@ -1,0 +1,165 @@
+import * as THREE from 'three';
+
+/**
+ * Shared uniforms that animate (e.g. wind). World.update() advances uTime.
+ */
+export const sharedUniforms = {
+  uTime: { value: 0 },
+};
+
+/**
+ * Terrain material: a standard PBR material whose base colour is blended in
+ * the shader from grass, dirt and rock textures:
+ *  - dirt near the trail (per-vertex "aTrail" mask)
+ *  - rock on steep slopes (tri-planar, so cliffs don't stretch)
+ *  - large-scale tint variation so tiling is not obvious
+ */
+export function createTerrainMaterial(tex) {
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96, metalness: 0 });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.tGrass = { value: tex.grass.map };
+    shader.uniforms.tDirt = { value: tex.dirt.map };
+    shader.uniforms.tRock = { value: tex.rock.map };
+    shader.uniforms.tMacro = { value: tex.macro };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        attribute float aTrail;
+        varying float vTrail;
+        varying vec3 vWPos;
+        varying vec3 vWNrm;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vTrail = aTrail;
+        vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vWNrm = normalize(mat3(modelMatrix) * objectNormal);`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform sampler2D tGrass;
+        uniform sampler2D tDirt;
+        uniform sampler2D tRock;
+        uniform sampler2D tMacro;
+        varying float vTrail;
+        varying vec3 vWPos;
+        varying vec3 vWNrm;`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `
+        vec3 nrmW = normalize(vWNrm);
+        vec2 wuv = vWPos.xz;
+        float macro = texture2D(tMacro, wuv * 0.0025).r;
+        float macro2 = texture2D(tMacro, wuv * 0.011 + 0.3).r;
+
+        // Grass sampled at two scales to hide repetition.
+        vec3 grass = mix(texture2D(tGrass, wuv * 0.21).rgb, texture2D(tGrass, wuv * 0.043 + 0.5).rgb, 0.45);
+        grass *= mix(vec3(0.78, 0.86, 0.66), vec3(1.18, 1.1, 0.86), macro);
+        grass = mix(grass, grass * vec3(1.25, 1.12, 0.7), smoothstep(0.62, 0.85, macro2) * 0.6);
+
+        vec3 dirt = texture2D(tDirt, wuv * 0.26).rgb;
+
+        // Tri-planar rock for steep ground.
+        vec3 bw = pow(abs(nrmW), vec3(4.0));
+        bw /= (bw.x + bw.y + bw.z);
+        vec3 rock = texture2D(tRock, vWPos.zy * 0.07).rgb * bw.x
+                  + texture2D(tRock, wuv * 0.07).rgb * bw.y
+                  + texture2D(tRock, vWPos.xy * 0.07).rgb * bw.z;
+
+        float slope = 1.0 - nrmW.y;
+        float rockMask = smoothstep(0.24, 0.4, slope + (macro2 - 0.5) * 0.12);
+        float dirtMask = smoothstep(0.0, 1.0, vTrail + (macro2 - 0.5) * 0.3);
+
+        vec3 ground = mix(grass, dirt, dirtMask);
+        ground = mix(ground, rock, rockMask);
+        diffuseColor.rgb *= ground;
+        `
+      );
+  };
+  return mat;
+}
+
+/**
+ * Adds tri-planar texturing (world-space projected) to a standard material.
+ * Works for regular and instanced meshes. Used for rocks and the jumps.
+ */
+export function addTriplanar(material, texture, scale) {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.tTri = { value: texture };
+    shader.uniforms.uTriScale = { value: scale };
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vTpPos;
+        varying vec3 vTpNrm;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vec4 tpWorld = vec4(transformed, 1.0);
+        vec3 tpNormal = objectNormal;
+        #ifdef USE_INSTANCING
+          tpWorld = instanceMatrix * tpWorld;
+          tpNormal = mat3(instanceMatrix) * tpNormal;
+        #endif
+        tpWorld = modelMatrix * tpWorld;
+        vTpPos = tpWorld.xyz;
+        vTpNrm = normalize(mat3(modelMatrix) * tpNormal);`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform sampler2D tTri;
+        uniform float uTriScale;
+        varying vec3 vTpPos;
+        varying vec3 vTpNrm;`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `
+        vec3 tpW = pow(abs(normalize(vTpNrm)), vec3(4.0));
+        tpW /= (tpW.x + tpW.y + tpW.z);
+        vec3 tpCol = texture2D(tTri, vTpPos.zy * uTriScale).rgb * tpW.x
+                   + texture2D(tTri, vTpPos.xz * uTriScale).rgb * tpW.y
+                   + texture2D(tTri, vTpPos.xy * uTriScale).rgb * tpW.z;
+        diffuseColor.rgb *= tpCol;
+        `
+      );
+  };
+  return material;
+}
+
+/**
+ * Makes instanced vegetation sway in the wind. Vertex height (position.y)
+ * controls how far each vertex moves, so roots stay planted.
+ */
+export function addWind(material, strength = 0.25) {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = sharedUniforms.uTime;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nuniform float uTime;`)
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec3 ip = instanceMatrix[3].xyz;
+        #else
+          vec3 ip = vec3(0.0);
+        #endif
+        float hgt = max(position.y, 0.0);
+        float gust = sin(uTime * 1.6 + ip.x * 0.31 + ip.z * 0.23) * 0.6 + sin(uTime * 3.7 + ip.x * 0.9) * 0.25;
+        transformed.x += gust * hgt * ${strength.toFixed(3)};
+        transformed.z += gust * hgt * ${(strength * 0.5).toFixed(3)};`
+      );
+  };
+  return material;
+}
