@@ -204,7 +204,7 @@ function makeFlowers(rng) {
  * bucketed into chunks along the trail so off-screen chunks are culled.
  */
 export class Vegetation {
-  constructor({ track, terrain, jumps, rng, noise, textures, quality, farBounds, season, trail }) {
+  constructor({ track, terrain, jumps, rng, noise, textures, quality, farBounds, season, trail, waterLevel = -1e5 }) {
     const look = season.tree;
     this.group = new THREE.Group();
     this.group.name = 'vegetation';
@@ -251,6 +251,7 @@ export class Vegetation {
       if (noise(x / 70, z / 70) < -0.38) continue;
       terrain.normalAt(x, z, nrm);
       if (nrm.y < 0.72) continue; // too steep (rock)
+      if (terrain.heightAt(x, z) < waterLevel + 1.5) continue; // not in the lake
       const s = 0.75 + rng() * 0.7;
       const v = Math.floor(rng() * treeGeos.length);
       pushTree(`${chunkOf(z)}:${v}`, x, terrain.heightAt(x, z), z, s);
@@ -266,6 +267,7 @@ export class Vegetation {
         const z = farBounds.minZ + rng() * fz;
         if (terrain.contains(x, z)) continue;
         if (noise(x / 160, z / 160) < -0.1) continue;
+        if (farBounds.heightAt(x, z) < waterLevel + 2) continue; // not in the lake
         const v = Math.floor(rng() * treeGeos.length);
         pushTree(`far:${v}`, x, farBounds.heightAt(x, z) - 0.6, z, 1.1 + rng() * 0.8);
       }

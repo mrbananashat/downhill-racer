@@ -155,7 +155,7 @@ export class Terrain {
 export function buildFarTerrain({ natural, inner, material, extent = 1500, cell = 25 }) {
   const cx = (inner.minX + inner.maxX) / 2;
   const minX = cx - extent;
-  const minZ = inner.minZ - 700;
+  const minZ = inner.minZ - 1100; // reaches past the lake's far shore
   const maxZ = inner.maxZ + 700;
   const nx = Math.ceil((extent * 2) / cell) + 1;
   const nz = Math.ceil((maxZ - minZ) / cell) + 1;

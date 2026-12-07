@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CONFIG, TRAILS, trailById, detectQuality, graphicsPreset } from './config.js';
+import { CONFIG, TRAILS, SURFACES, trailById, detectQuality, graphicsPreset } from './config.js';
 import { SEASONS, seasonById } from './world/Seasons.js';
 import { AudioEngine } from './audio/AudioEngine.js';
 import { createRenderer, ResolutionScaler } from './core/Renderer.js';
@@ -137,8 +137,9 @@ export class Game {
       this.bike.world = this.chase.world = this.nearMiss.world = world;
       scene.add(this.dust.points);
     }
-    this.bike.grip = season.grip;
-    this.dust.material.uniforms.uColor.value.set(season.snow > 0.5 ? '#eef2f7' : '#b49a78'); // snow spray vs dirt
+    const surface = SURFACES[trail.surface] ?? SURFACES.dirt;
+    this.bike.grip = season.grip * surface.grip; // snow and loose gravel both slide
+    this.dust.material.uniforms.uColor.value.set(season.snow > 0.5 ? '#eef2f7' : surface.dust);
     if (this.bikeModel) scene.add(this.bikeModel.root);
     this.applyLoadout();
     this.applySettings();
@@ -198,7 +199,8 @@ export class Game {
   /** What the tyres are rolling on, for the tyre sound. */
   surface() {
     if (this.season.snow > 0.5) return 'snow';
-    return this.bike.offTrack ? 'grass' : 'dirt';
+    if (this.bike.offTrack) return 'grass';
+    return this.trail.surface === 'dirt' ? 'dirt' : 'gravel';
   }
 
   raceLength() {

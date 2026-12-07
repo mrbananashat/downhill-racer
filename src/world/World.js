@@ -15,6 +15,9 @@ import { Weather } from '../effects/Weather.js';
 import { buildMountains } from './Mountains.js';
 import { Lighting } from './Lighting.js';
 import { buildGate } from './Gates.js';
+import { Lake, lakeShape, lakeInfluence } from './Lake.js';
+
+const NO_LAKE = { valley: 1, noise: 1, extra: 0 };
 
 /**
  * Builds and owns everything in the environment: trail, terrain, forest,
@@ -46,24 +49,29 @@ export class World {
     sharedUniforms.uSnow.value = season.snow;
     sharedUniforms.uGrassTint.value.set(...season.grassTint);
     const relief = trail.relief;
+    sharedUniforms.uWaterLevel.value = -1e5;
+    let lake = null; // set once the trail is known (the basin lies past its end)
 
     // The natural mountainside: a long descent, a valley, and layered noise.
     this.natural = (x, z) => {
+      const L = lake ? lakeInfluence(lake, trail.grade, x, z) : NO_LAKE;
       const valley = (0.0016 * x * x) / (1 + Math.abs(x) / 120);
       return (
         trail.grade * z +
-        valley +
-        (noise(x / 260, z / 260) * 26 + noise(x / 95 + 13, z / 95) * 8 + noise(x / 32, z / 32 + 7) * 2) * relief
+        valley * L.valley +
+        (noise(x / 260, z / 260) * 26 + noise(x / 95 + 13, z / 95) * 8 + noise(x / 32, z / 32 + 7) * 2) * relief * L.noise +
+        L.extra
       );
     };
 
     onProgress(0.05, 'Mixing paints');
     await nextFrame();
-    this.textures = createTextures(trail.seed + 2, this.quality.textureSize);
+    this.textures = createTextures(trail.seed + 2, this.quality.textureSize, trail.surface);
 
     onProgress(0.2, 'Surveying the trail');
     await nextFrame();
     this.track = new Track({ rng, length: trail.length, halfWidth: trail.halfWidth, wander: trail.wander });
+    lake = this.lakeShape = lakeShape(this.track);
     this.track.computeProfile(this.natural);
 
     onProgress(0.3, 'Sculpting the mountain');
@@ -78,6 +86,17 @@ export class World {
     scene.add(this.terrain.group);
     const far = buildFarTerrain({ natural: this.natural, inner: this.terrain, material: terrainMat });
     scene.add(far.mesh);
+
+    // The lake in the basin below the finish.
+    this.lake = new Lake({
+      shape: this.lakeShape,
+      natural: this.natural,
+      color: trail.lakeColor,
+      frozen: season.snow > 0.5,
+      seed: trail.seed,
+    });
+    scene.add(this.lake.group);
+
 
     onProgress(0.5, 'Digging the trail');
     await nextFrame();
@@ -113,6 +132,7 @@ export class World {
       farBounds: far.bounds,
       season,
       trail,
+      waterLevel: this.lake.level,
     });
     scene.add(this.vegetation.group);
 
@@ -130,6 +150,7 @@ export class World {
         noise,
         center: new THREE.Vector3(this.track.px[mid], 0, this.track.pz[mid]),
         baseY: this.track.height[mid] - 40,
+        ground: this.natural,
         snowLine: season.mountainSnow,
         forestColor: season.mountainForest,
       })
@@ -178,6 +199,7 @@ export class World {
     this.sky.position.copy(camera.position);
     this.lighting.update(focus);
     this.weather.update(dt, camera);
+    this.lake.update(dt);
   }
 
   /** Frees GPU memory for everything in the scene except `keep` objects. */

@@ -7,6 +7,7 @@ export const sharedUniforms = {
   uTime: { value: 0 },
   uSnow: { value: 0 }, // 0..1 snow cover (winter)
   uGrassTint: { value: new THREE.Vector3(1, 1, 1) }, // season colour of grass
+  uWaterLevel: { value: -1e5 }, // lake surface height, for the shoreline
 };
 
 /**
@@ -62,6 +63,7 @@ export function createTerrainMaterial(tex) {
     shader.uniforms.tMacro = { value: tex.macro };
     shader.uniforms.uSnow = sharedUniforms.uSnow;
     shader.uniforms.uGrassTint = sharedUniforms.uGrassTint;
+    shader.uniforms.uWaterLevel = sharedUniforms.uWaterLevel;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -90,6 +92,7 @@ export function createTerrainMaterial(tex) {
         uniform sampler2D tMacro;
         uniform float uSnow;
         uniform vec3 uGrassTint;
+        uniform float uWaterLevel;
         varying float vTrail;
         varying vec3 vWPos;
         varying vec3 vWNrm;`
@@ -124,6 +127,12 @@ export function createTerrainMaterial(tex) {
 
         vec3 ground = mix(grass, dirt, dirtMask);
         ground = mix(ground, rock, rockMask);
+
+        // Lake shore: a pebbly beach just above the water, darker wet ground below.
+        float above = vWPos.y - uWaterLevel;
+        vec3 beach = texture2D(tDirt, wuv * 0.11).rgb * vec3(1.25, 1.2, 1.1);
+        ground = mix(ground, beach, (1.0 - smoothstep(0.5, 4.0, above)) * 0.85);
+        ground *= mix(0.55, 1.0, smoothstep(-2.0, 0.3, above));
 
         // Winter: snow settles on flatter ground; the trail is packed and
         // patchy, so some dirt shows through where riders have worn it.

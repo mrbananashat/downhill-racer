@@ -22,6 +22,8 @@ export const CONFIG = {
  *   trees/rocks – density multipliers
  *   jumpGap     – [min, random extra] metres between kickers
  *   jumpScale   – kicker size
+ *   surface     – trail surface: 'dirt', 'gravel' (grey alpine) or 'sandgravel'
+ *   lakeColor   – colour of the lake below the finish
  */
 export const TRAILS = [
   {
@@ -39,12 +41,14 @@ export const TRAILS = [
     rocks: 1,
     jumpGap: [150, 90],
     jumpScale: 1,
+    surface: 'dirt',
+    lakeColor: '#1d5470',
   },
   {
     id: 'glacier-ridge',
     name: 'Glacier Ridge',
     region: 'High Alpine',
-    blurb: 'Steep, fast and rocky above the tree line. Huge air.',
+    blurb: 'Steep, fast and rocky above the tree line, on loose alpine gravel. Huge air.',
     seed: 77031,
     length: 2000,
     halfWidth: 2.9,
@@ -55,12 +59,14 @@ export const TRAILS = [
     rocks: 2.4,
     jumpGap: [175, 80],
     jumpScale: 1.25,
+    surface: 'gravel',
+    lakeColor: '#23808f', // glacial turquoise
   },
   {
     id: 'foxglove-flow',
     name: 'Foxglove Flow',
     region: 'Valley Woods',
-    blurb: 'Twisty jump line through dense woods. Kickers come thick and fast.',
+    blurb: 'Twisty sandy-gravel jump line through dense woods. Kickers come thick and fast.',
     seed: 4410,
     length: 1500,
     halfWidth: 3.4,
@@ -71,8 +77,17 @@ export const TRAILS = [
     rocks: 0.6,
     jumpGap: [85, 45],
     jumpScale: 0.85,
+    surface: 'sandgravel',
+    lakeColor: '#2a5a58',
   },
 ];
+
+/** Display names, grip and dust colour for each trail surface. */
+export const SURFACES = {
+  dirt: { name: 'Loam', grip: 1, dust: '#b49a78' },
+  gravel: { name: 'Gravel', grip: 0.94, dust: '#a8a49c' },
+  sandgravel: { name: 'Sandy gravel', grip: 0.95, dust: '#cdb48e' },
+};
 
 export const trailById = (id) => TRAILS.find((t) => t.id === id) ?? TRAILS[0];
 

@@ -1,5 +1,6 @@
 import { formatTime } from '../utils/math.js';
 import { COMBO_WINDOW } from '../gameplay/Score.js';
+import { SURFACES } from '../config.js';
 
 const fmt = (n) => Math.round(n).toLocaleString();
 
@@ -86,7 +87,7 @@ export class UI {
   previewTrail(trail, index) {
     $('menu-trail').textContent = trail.name;
     $('menu-trail-no').textContent = String(index + 1).padStart(2, '0');
-    $('menu-region').textContent = trail.region;
+    $('menu-region').textContent = `${trail.region} · ${SURFACES[trail.surface]?.name ?? 'Loam'}`;
     $('menu-blurb').textContent = trail.blurb;
     $('menu-length').textContent = '–';
     $('menu-jumps').textContent = '–';

@@ -7,7 +7,7 @@ import { clamp, smoothstep } from '../utils/math.js';
  * Atmospheric haze is applied per vertex (after lighting) so they fade into
  * the sky colour with distance.
  */
-export function buildMountains({ noise, center, baseY, snowLine = 480, forestColor = '#2c4128' }) {
+export function buildMountains({ noise, center, baseY, ground, snowLine = 480, forestColor = '#2c4128' }) {
   const seg = 240;
   const rings = 28;
   const r0 = 1900;
@@ -29,12 +29,18 @@ export function buildMountains({ noise, center, baseY, snowLine = 480, forestCol
       const x = center.x + Math.cos(a) * r;
       const z = center.z + Math.sin(a) * r;
       const peaks = ridged(x, z, 1 / 950) * 820 + ridged(x + 500, z, 1 / 380) * 260 + noise(x / 140, z / 140) * 30;
-      const h = baseY + peaks * smoothstep(0, 0.22, t) + t * 280 - (1 - smoothstep(0, 0.1, t)) * 60;
+      let h = baseY + peaks * smoothstep(0, 0.22, t) + t * 280 - (1 - smoothstep(0, 0.1, t)) * 60;
+      // The inner rim follows the ground, so there is never a gap between the
+      // valley (which falls away down the trail) and the foot of the peaks.
+      if (ground) h = THREE.MathUtils.lerp(ground(x, z) - 6, h, smoothstep(0, 0.16, t));
       const v = ri * (seg + 1) + si;
       pos[v * 3] = x;
       pos[v * 3 + 1] = h;
       pos[v * 3 + 2] = z;
-      haze[v] = clamp(0.42 + t * 0.42, 0, 0.86);
+      // Feet of the range melt into the valley haze; summits stay crisper.
+      const foot = 1 - smoothstep(0, 0.28, t);
+      const lowness = smoothstep(260, 0, h - baseY); // low slopes sit in the haze too
+      haze[v] = clamp(Math.max(0.42 + t * 0.42, 0.9 * Math.max(foot, lowness * 0.85)), 0, 0.92);
     }
   }
 

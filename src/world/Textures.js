@@ -6,9 +6,9 @@ import { clamp, lerp } from '../utils/math.js';
  * Procedurally painted, seamlessly tiling textures (colour + normal maps).
  * Generated at load time, so the game ships no third-party image assets.
  */
-export function createTextures(seed, size = 512) {
+export function createTextures(seed, size = 512, surface = 'dirt') {
   const rng = mulberry32(seed);
-  const dirtBase = paintDirtBase(rng, size);
+  const dirtBase = paintDirtBase(rng, size, SURFACES[surface] ?? SURFACES.dirt);
   return {
     grass: paintGrass(rng, size),
     rock: paintRock(rng, size),
@@ -96,12 +96,45 @@ function stampPebble(layer, size, cx, cy, r, color, heightScale) {
 
 // ---------------------------------------------------------------------------
 
-function paintDirtBase(rng, size) {
+/**
+ * Trail surfaces. Loamy dirt has a few pebbles; gravel is mostly stones,
+ * packed into a finer base.
+ *   pebbles – how many stones (per 512² texture)
+ *   size    – [min, random extra] stone radius in pixels
+ *   stones  – stone colours (RGB 0..255), picked at random
+ */
+const SURFACES = {
+  dirt: {
+    dark: [78, 56, 38],
+    light: [146, 112, 80],
+    pebbles: 520,
+    size: [1.3, 5],
+    stones: [[128, 118, 104], [150, 120, 90]],
+  },
+  gravel: {
+    // Grey alpine scree.
+    dark: [92, 88, 82],
+    light: [150, 144, 134],
+    pebbles: 3400,
+    size: [1.0, 3.6],
+    stones: [[168, 164, 156], [122, 118, 112], [182, 176, 162], [140, 126, 112], [98, 96, 94]],
+  },
+  sandgravel: {
+    // Warm, sandy river gravel.
+    dark: [120, 96, 70],
+    light: [190, 160, 120],
+    pebbles: 2600,
+    size: [1.0, 3.2],
+    stones: [[206, 186, 152], [168, 140, 108], [150, 132, 118], [214, 204, 186], [176, 120, 84]],
+  },
+};
+
+function paintDirtBase(rng, size, look) {
   const layer = makeLayer(size);
   const big = tileableFbm(rng, size, 4, 7, 0.55);
   const clumps = tileableFbm(rng, size, 16, 4, 0.5);
-  const dark = rgb(78, 56, 38);
-  const light = rgb(146, 112, 80);
+  const dark = rgb(...look.dark);
+  const light = rgb(...look.light);
   for (let k = 0; k < size * size; k++) {
     const grain = rng();
     const t = clamp(big[k] * 0.75 + clumps[k] * 0.35 - 0.05, 0, 1);
@@ -110,10 +143,11 @@ function paintDirtBase(rng, size) {
     layer.h[k] = big[k] * 0.5 + clumps[k] * 0.35 + grain * 0.06;
   }
   const scale = size / 512;
-  for (let p = 0; p < 520 * scale * scale; p++) {
+  for (let p = 0; p < look.pebbles * scale * scale; p++) {
     const tone = 0.55 + rng() * 0.55;
-    const stone = rng() < 0.5 ? rgb(128 * tone, 118 * tone, 104 * tone) : rgb(150 * tone, 120 * tone, 90 * tone);
-    const r = (1.3 + rng() ** 2 * 5) * scale;
+    const base = look.stones[Math.floor(rng() * look.stones.length)];
+    const stone = rgb(base[0] * tone, base[1] * tone, base[2] * tone);
+    const r = (look.size[0] + rng() ** 2 * look.size[1]) * scale;
     stampPebble(layer, size, Math.floor(rng() * size), Math.floor(rng() * size), r, stone, 0.12 * r);
   }
   return layer;

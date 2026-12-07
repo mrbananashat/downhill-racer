@@ -156,7 +156,7 @@ export class AudioEngine {
 
   /**
    * @param {BikeController|null} bike  null (or inactive) silences the bike
-   * @param {{ active: boolean, surface: 'dirt'|'grass'|'snow' }} env
+   * @param {{ active: boolean, surface: 'dirt'|'gravel'|'grass'|'snow' }} env
    */
   update(dt, bike, env) {
     if (!this.ctx) return;
@@ -167,14 +167,15 @@ export class AudioEngine {
     const s = env.surface;
 
     // Tyres: pitch and level with speed; surface changes the colour.
-    const tyreFreq = s === 'snow' ? 1400 + v * 60 : s === 'grass' ? 900 + v * 35 : 380 + v * 28;
+    const tyreFreq = s === 'snow' ? 1400 + v * 60 : s === 'grass' ? 900 + v * 35 : s === 'gravel' ? 520 + v * 34 : 380 + v * 28;
     this.set(this.tyre.filter.frequency, tyreFreq);
     this.set(this.tyre.gain.gain, ground ? sp * (s === 'grass' ? 0.13 : s === 'snow' ? 0.16 : 0.2) : 0);
     this.set(this.rumble.gain.gain, ground ? sp * (s === 'snow' ? 0.25 : 0.5) : 0);
 
     // Gravel crackle / snow crunch: jittered every frame for a grainy texture.
-    const grain = s === 'snow' ? 0.11 : s === 'dirt' ? 0.07 : 0.03;
-    this.set(this.gravel.filter.frequency, s === 'snow' ? 3600 : 2400, 0.1);
+    // Loose gravel crackles much more than packed loam.
+    const grain = s === 'gravel' ? 0.17 : s === 'snow' ? 0.11 : s === 'dirt' ? 0.07 : 0.03;
+    this.set(this.gravel.filter.frequency, s === 'snow' ? 3600 : s === 'gravel' ? 1900 : 2400, 0.1);
     this.set(this.gravel.gain.gain, ground ? sp * grain * (0.3 + Math.random() * 1.4) : 0, 0.01);
 
     // Wind: rises with speed squared, extra in the air.
@@ -272,7 +273,7 @@ export class AudioEngine {
     if (!this.ctx) return;
     const k = Math.min(1, impact / 9);
     this.thump(0.25 + k * 0.6, 60);
-    this.burst({ type: surface === 'snow' ? 'highpass' : 'lowpass', freq: surface === 'snow' ? 2500 : 1400, peak: 0.12 + k * 0.3, decay: 0.18 + k * 0.2, buffer: this.white });
+    this.burst({ type: surface === 'snow' ? 'highpass' : 'lowpass', freq: surface === 'snow' ? 2500 : surface === 'gravel' ? 3200 : 1400, peak: 0.12 + k * 0.3, decay: 0.18 + k * 0.2, buffer: this.white });
     this.burst({ freq: 200, peak: 0.2 + k * 0.4, decay: 0.25, buffer: this.brown });
     if (k > 0.35) this.clank(0.08 + k * 0.08);
   }
