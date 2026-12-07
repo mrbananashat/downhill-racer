@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 
 /** Creates the WebGL renderer with filmic tone mapping and soft shadows. */
-export function createRenderer(container, quality) {
+export function createRenderer(container) {
   const renderer = new THREE.WebGLRenderer({
-    antialias: quality.antialias,
+    antialias: true, // MSAA keeps edges (trees, bike tubes) smooth on every device
     powerPreference: 'high-performance',
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality.maxPixelRatio));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -18,39 +18,57 @@ export function createRenderer(container, quality) {
 }
 
 /**
- * Responsive resolution scaling: if the frame rate drops, render fewer
- * pixels; when there's headroom again, step back up.
+ * Responsive resolution scaling. In 'auto' mode, if the frame rate stays low
+ * for a couple of seconds it renders slightly fewer pixels, and steps back up
+ * when there's headroom. It never drops below 75% of full resolution, so the
+ * picture stays crisp. In 'full' mode resolution never changes.
+ *
+ * Call update() BEFORE rendering: resizing clears the canvas, and resizing
+ * after a render would show one blank frame (a visible flash).
  */
 export class ResolutionScaler {
-  constructor(renderer, maxRatio) {
+  constructor(renderer) {
     this.renderer = renderer;
-    this.max = Math.min(window.devicePixelRatio, maxRatio);
-    this.min = Math.min(0.6, this.max);
-    this.ratio = this.max;
     this.elapsed = 0;
     this.frames = 0;
+    this.badSeconds = 0;
     this.goodSeconds = 0;
   }
 
+  /** @param {{ maxRatio: number, auto: boolean }} opts */
+  configure({ maxRatio, auto }) {
+    this.max = Math.min(window.devicePixelRatio || 1, maxRatio);
+    this.min = auto ? Math.max(this.max * 0.75, Math.min(this.max, 0.85)) : this.max;
+    this.auto = auto;
+    this.apply(this.max);
+  }
+
+  apply(ratio) {
+    this.ratio = ratio;
+    this.renderer.setPixelRatio(ratio);
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+
   update(dt) {
+    if (!this.auto) return;
     this.elapsed += dt;
     this.frames++;
     if (this.elapsed < 1) return;
     const fps = this.frames / this.elapsed;
     this.elapsed = 0;
     this.frames = 0;
-    let next = this.ratio;
-    if (fps < 45) {
-      next = Math.max(this.min, this.ratio - 0.15);
+    if (fps < 40) {
       this.goodSeconds = 0;
-    } else if (fps > 57) {
-      this.goodSeconds++;
-      if (this.goodSeconds >= 3) next = Math.min(this.max, this.ratio + 0.1);
-    }
-    if (next !== this.ratio) {
-      this.ratio = next;
-      this.renderer.setPixelRatio(next);
-      this.renderer.setSize(window.innerWidth, window.innerHeight);
+      if (++this.badSeconds >= 2 && this.ratio > this.min) {
+        this.apply(Math.max(this.min, this.ratio - 0.1));
+        this.badSeconds = 0;
+      }
+    } else if (fps > 55) {
+      this.badSeconds = 0;
+      if (++this.goodSeconds >= 3 && this.ratio < this.max) {
+        this.apply(Math.min(this.max, this.ratio + 0.1));
+        this.goodSeconds = 0;
+      }
     }
   }
 }

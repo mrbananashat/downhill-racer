@@ -107,7 +107,7 @@ export class World {
       })
     );
 
-    this.lighting = new Lighting(scene, this.quality);
+    this.lighting = new Lighting(scene);
 
     // Start and finish arches.
     this.startGateIndex = CONFIG.startIndex + 7;

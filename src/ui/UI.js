@@ -38,6 +38,18 @@ export class UI {
     this.isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
     if (this.isTouch) document.body.classList.add('touch');
     this.last = {};
+    this.units = 'kmh';
+  }
+
+  /** Converts m/s to the chosen display unit. */
+  speedValue(ms) {
+    return Math.round(ms * (this.units === 'mph' ? 2.23694 : 3.6));
+  }
+
+  setUnits(units) {
+    this.units = units;
+    $('hud-unit').textContent = units === 'mph' ? 'mph' : 'km/h';
+    this.last.kmh = null;
   }
 
   /** Connects buttons to game actions. */
@@ -50,6 +62,9 @@ export class UI {
     click('btn-again', h.restart);
     click('btn-results-menu', h.menu);
     click('btn-hud-pause', h.pause);
+    click('btn-garage', h.garage);
+    click('btn-settings', h.settings);
+    click('btn-pause-settings', h.settings);
   }
 
   setLoading(progress, label) {
@@ -60,6 +75,8 @@ export class UI {
   ready({ trailName, length, jumps }) {
     this.el.loading.classList.add('hidden');
     this.el.ride.disabled = false;
+    $('btn-garage').disabled = false;
+    $('btn-settings').disabled = false;
     $('menu-trail').textContent = trailName;
     $('hud-trail').textContent = trailName;
     $('menu-length').textContent = Math.round(length).toLocaleString();
@@ -76,14 +93,14 @@ export class UI {
 
   /** Shows exactly one screen: 'menu', 'pause', 'results', or null for gameplay. */
   screen(name) {
-    for (const s of ['menu', 'pause', 'results']) this.el[s].classList.toggle('hidden', s !== name);
-    const inGame = name === null || name === 'pause';
+    for (const s of ['menu', 'pause', 'results', 'garage', 'settings']) $(s).classList.toggle('hidden', s !== name);
+    const inGame = name === null || name === 'pause' || (name === 'settings' && this.inRun);
     this.el.hud.classList.toggle('hidden', !inGame);
     this.el.touch.classList.toggle('hidden', !(this.isTouch && name === null));
   }
 
   updateHUD({ speed, distance, total, time, score, combo }) {
-    const kmh = Math.round(speed * 3.6);
+    const kmh = this.speedValue(speed);
     if (kmh !== this.last.kmh) this.el.speed.textContent = this.last.kmh = kmh;
     const d = Math.round(distance);
     if (d !== this.last.d) {
@@ -162,7 +179,7 @@ export class UI {
     $('res-trick').textContent = r.bestTrick ? `${r.bestTrick.name} · ${fmt(r.bestTrick.points)}` : '—';
     $('res-dist').textContent = `${fmt(r.distance)} m`;
     $('res-time').textContent = r.finished ? formatTime(r.time) : 'DNF';
-    $('res-speed').textContent = `${Math.round(r.topSpeed * 3.6)} km/h`;
+    $('res-speed').textContent = `${this.speedValue(r.topSpeed)} ${this.units === 'mph' ? 'mph' : 'km/h'}`;
     $('res-combo').textContent = `×${r.maxMultiplier}`;
     $('res-coins').textContent = `+${fmt(r.coins)}`;
     $('res-best').textContent = r.bestScore != null ? fmt(r.bestScore) : '—';

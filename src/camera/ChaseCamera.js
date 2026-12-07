@@ -20,6 +20,10 @@ export class ChaseCamera {
     this.trauma = 0;
     this.time = 0;
     this.orbitAngle = 0;
+    this.orbitRadius = 6.2;
+    this.orbitTarget = 6.2; // the garage moves in closer to show off the bike
+    this.shakeScale = 1; // 0 turns camera shake off (Settings)
+    this.fovBoost = 0; // extra degrees for the "wide" field of view setting
     this._target = new THREE.Vector3();
   }
 
@@ -35,8 +39,21 @@ export class ChaseCamera {
     this.update(0, bike, true);
   }
 
+  /**
+   * Starts following from wherever the camera is now (e.g. the menu orbit),
+   * so the view glides smoothly into place instead of cutting.
+   */
+  takeOver(bike) {
+    this.heading = lerpAngle(bike.moveYaw, this.trailHeading(bike, 10), 0.3);
+    this.pos.copy(this.camera.position);
+    this.look.set(bike.pos.x, bike.pos.y + 1.0, bike.pos.z);
+    this.fov = this.camera.fov;
+    this.air = 0;
+    this.trauma = 0;
+  }
+
   addShake(amount) {
-    this.trauma = clamp(this.trauma + amount, 0, 1);
+    this.trauma = clamp(this.trauma + amount * this.shakeScale, 0, 1);
   }
 
   update(dt, bike, instant = false) {
@@ -84,7 +101,7 @@ export class ChaseCamera {
     this.camera.rotateZ(-bike.lean * 0.12);
 
     // Speed sensation through field of view.
-    const fovTarget = clamp(62 + speed * 0.5 + this.air * 5, 60, 84);
+    const fovTarget = clamp(62 + speed * 0.5 + this.air * 5, 60, 84) + this.fovBoost;
     this.fov = instant ? fovTarget : damp(this.fov, fovTarget, 3, dt);
     if (Math.abs(this.camera.fov - this.fov) > 0.01) {
       this.camera.fov = this.fov;
@@ -95,11 +112,19 @@ export class ChaseCamera {
   /** Slow cinematic orbit used behind the main menu. */
   orbit(dt, bike) {
     this.orbitAngle += dt * 0.12;
-    const a = bike.yaw + Math.PI * 0.75 + Math.sin(this.orbitAngle) * 0.9;
-    const r = 6.2;
+    // The garage (smaller radius) swings round to a side-on view of the bike.
+    const garage = this.orbitTarget < 5;
+    this.orbitBase = damp(this.orbitBase ?? Math.PI * 0.75, garage ? Math.PI * 0.5 : Math.PI * 0.75, 2, dt);
+    this.orbitSwing = damp(this.orbitSwing ?? 0.9, garage ? 0.45 : 0.9, 2, dt);
+    const a = bike.yaw + this.orbitBase + Math.sin(this.orbitAngle) * this.orbitSwing;
+    this.orbitRadius = damp(this.orbitRadius, this.orbitTarget, 3, dt);
+    const r = this.orbitRadius;
     const y = this.world.groundHeight(bike.pos.x + Math.sin(a) * r, bike.pos.z + Math.cos(a) * r);
     this.camera.position.set(bike.pos.x + Math.sin(a) * r, Math.max(y, bike.pos.y) + 1.6, bike.pos.z + Math.cos(a) * r);
-    this.camera.lookAt(bike.pos.x, bike.pos.y + 1.0, bike.pos.z);
+    // On portrait screens the garage panel fills the bottom half, so aim
+    // lower to lift the bike into the clear top half of the screen.
+    this.orbitDrop = damp(this.orbitDrop ?? 0, garage && this.camera.aspect < 1 ? 1.25 : 0, 3, dt);
+    this.camera.lookAt(bike.pos.x, bike.pos.y + 1.0 - this.orbitDrop, bike.pos.z);
     this.camera.fov = 50;
     this.camera.updateProjectionMatrix();
     this.fov = 50;

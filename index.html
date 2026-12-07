@@ -35,7 +35,7 @@
         </div>
         <div class="hud-speed">
           <div class="speed-value" id="hud-speed">0</div>
-          <div class="speed-unit">km/h</div>
+          <div class="speed-unit" id="hud-unit">km/h</div>
         </div>
         <button class="hud-pause" id="btn-hud-pause" aria-label="Pause">II</button>
         <div id="countdown"></div>
@@ -77,6 +77,10 @@
             <div class="loading-label" id="loading-label">Loading…</div>
           </div>
           <button id="btn-ride" class="btn primary" disabled>Ride</button>
+          <div class="menu-row">
+            <button id="btn-garage" class="btn" disabled>Garage</button>
+            <button id="btn-settings" class="btn" disabled>Settings</button>
+          </div>
           <div class="controls-help">
             <div><kbd>W</kbd> / <kbd>↑</kbd> Pedal</div>
             <div><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd> Steer · spin in the air</div>
@@ -100,6 +104,7 @@
           <h2>Paused</h2>
           <button id="btn-resume" class="btn primary">Resume</button>
           <button id="btn-restart" class="btn">Restart run</button>
+          <button id="btn-pause-settings" class="btn">Settings</button>
           <button id="btn-menu" class="btn ghost">Main menu</button>
         </div>
       </div>
@@ -121,6 +126,28 @@
           </div>
           <button id="btn-again" class="btn primary">Ride again</button>
           <button id="btn-results-menu" class="btn ghost">Main menu</button>
+        </div>
+      </div>
+
+      <!-- Garage: bikes, paint shop, rider kits, upgrades (built by src/ui/Garage.js) -->
+      <div id="garage" class="overlay hidden">
+        <div class="menu-panel garage-panel">
+          <div class="garage-head">
+            <h2>Garage</h2>
+            <div class="garage-coins"></div>
+          </div>
+          <div class="garage-tabs"></div>
+          <div class="garage-body"></div>
+          <button class="btn ghost" data-act="back">Back</button>
+        </div>
+      </div>
+
+      <!-- Settings (built by src/ui/Settings.js) -->
+      <div id="settings" class="overlay hidden">
+        <div class="menu-panel compact settings-panel">
+          <h2>Settings</h2>
+          <div class="settings-body"></div>
+          <button class="btn primary" data-act="back">Done</button>
         </div>
       </div>
 

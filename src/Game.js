@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CONFIG, detectQuality } from './config.js';
+import { CONFIG, detectQuality, graphicsPreset } from './config.js';
 import { createRenderer, ResolutionScaler } from './core/Renderer.js';
 import { Input } from './core/Input.js';
 import { World } from './world/World.js';
@@ -12,6 +12,9 @@ import { Score, FINISH_BONUS } from './gameplay/Score.js';
 import { scoreLanding } from './gameplay/Tricks.js';
 import { NearMiss } from './gameplay/NearMiss.js';
 import { Save } from './gameplay/Save.js';
+import { computeStats, outfitById } from './gameplay/Catalog.js';
+import { Garage } from './ui/Garage.js';
+import { Settings } from './ui/Settings.js';
 import { clamp, wrapAngle } from './utils/math.js';
 
 const PHYSICS_STEP = 1 / 120;
@@ -29,8 +32,8 @@ export class Game {
     this.input = new Input();
     this.save = new Save();
     this.score = new Score((n) => this.ui.notify(n));
-    this.renderer = createRenderer(document.getElementById('canvas-root'), this.quality);
-    this.scaler = new ResolutionScaler(this.renderer, this.quality.maxPixelRatio);
+    this.renderer = createRenderer(document.getElementById('canvas-root'));
+    this.scaler = new ResolutionScaler(this.renderer);
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.25, 7000);
     this.state = 'loading';
@@ -44,15 +47,20 @@ export class Game {
     this.world = new World(this.scene, this.renderer, this.quality);
     await this.world.build((p, label) => this.ui.setLoading(p, label));
 
-    this.bikeModel = new BikeModel();
-    this.scene.add(this.bikeModel.root);
     this.bike = new BikeController(this.world);
     this.chase = new ChaseCamera(this.camera, this.world);
+    this.applyLoadout();
+    this.applySettings();
     this.dust = new Dust(this.scene);
     this.nearMiss = new NearMiss(this.world);
 
     this.input.bindTouch(document.getElementById('touch'));
-    this.input.on('pause', () => this.togglePause());
+    this.input.on('pause', () => {
+      // Esc backs out of the garage/settings first.
+      if (this.overlay === 'garage') this.closeGarage();
+      else if (this.overlay === 'settings') this.closeSettings();
+      else this.togglePause();
+    });
     this.input.on('restart', () => {
       if (this.state === 'playing' || this.state === 'paused' || this.state === 'finished' || this.state === 'countdown') this.startRun();
     });
@@ -62,6 +70,17 @@ export class Game {
       restart: () => this.startRun(),
       menu: () => this.toMenu(),
       pause: () => this.togglePause(),
+      garage: () => this.openGarage(),
+      settings: () => this.openSettings(),
+    });
+    this.garage = new Garage(document.getElementById('garage'), this.save, {
+      preview: (bikeId, outfitId) => this.buildBikeModel(bikeId, outfitId),
+      changed: () => this.ui.setRecords(this.records()),
+      close: () => this.closeGarage(),
+    });
+    this.settings = new Settings(document.getElementById('settings'), this.save, {
+      changed: () => this.applySettings(),
+      close: () => this.closeSettings(),
     });
 
     this.resetBike();
@@ -92,6 +111,8 @@ export class Game {
 
   toMenu() {
     this.state = 'menu';
+    this.overlay = null;
+    this.ui.inRun = false;
     this.resetBike();
     this.ui.clearToasts();
     this.ui.countdown('');
@@ -99,7 +120,79 @@ export class Game {
     this.ui.screen('menu');
   }
 
+  // ---------------------------------------------------------------- garage & settings
+
+  /**
+   * (Re)builds the 3D bike + rider with a bike's paint and a rider kit.
+   * Used for the equipped loadout and for previews in the garage.
+   */
+  buildBikeModel(bikeId, outfitId) {
+    const key = JSON.stringify([bikeId, outfitId, this.save.paint(bikeId)]);
+    if (key === this.modelKey) return;
+    this.modelKey = key;
+    const o = outfitById(outfitId);
+    this.bikeModel?.dispose();
+    this.bikeModel = new BikeModel({
+      ...this.save.paint(bikeId),
+      jersey: o.jersey,
+      jerseyAccent: o.jerseyAccent,
+      pants: o.pants,
+      helmet: o.helmet,
+    });
+    this.scene.add(this.bikeModel.root);
+    this.bikeModel.update(0, this.bike);
+  }
+
+  /** Equipped bike, paint, kit and upgrades → model and physics stats. */
+  applyLoadout() {
+    const d = this.save.data;
+    this.buildBikeModel(d.bike, d.outfit);
+    this.bike.setStats(computeStats(d.bike, d.upgrades));
+  }
+
+  applySettings() {
+    const s = this.save.settings;
+    const preset = graphicsPreset(s.quality, this.quality.mobile);
+    this.scaler.configure({ maxRatio: preset.maxRatio, auto: s.resolution === 'auto' });
+    this.world.lighting.setShadowSize(preset.shadowMapSize);
+    this.chase.shakeScale = s.shake ? 1 : 0;
+    this.chase.fovBoost = s.fov === 'wide' ? 8 : 0;
+    this.ui.setUnits(s.units);
+  }
+
+  openGarage() {
+    if (this.state !== 'menu') return;
+    this.overlay = 'garage';
+    this.garage.open();
+    this.ui.screen('garage');
+    this.chase.orbitTarget = this.camera.aspect < 1 ? 4.9 : 4.3; // a bit further back on phones
+  }
+
+  closeGarage() {
+    this.overlay = null;
+    this.applyLoadout(); // drop any preview, use what's equipped
+    this.chase.orbitTarget = 6.2;
+    this.ui.setRecords(this.records());
+    this.ui.screen('menu');
+  }
+
+  openSettings() {
+    this.settingsReturn = this.state === 'paused' ? 'pause' : 'menu';
+    this.ui.inRun = this.state === 'paused';
+    this.overlay = 'settings';
+    this.settings.render();
+    this.ui.screen('settings');
+  }
+
+  closeSettings() {
+    this.overlay = null;
+    this.ui.screen(this.settingsReturn);
+  }
+
   startRun() {
+    const fromMenu = this.state === 'menu';
+    this.overlay = null;
+    this.applyLoadout();
     this.resetBike();
     this.stats = { time: 0, topSpeed: 0, maxAir: 0 };
     this.score.reset();
@@ -110,7 +203,10 @@ export class Game {
     this.state = 'countdown';
     this.ui.clearToasts();
     this.ui.screen(null);
-    this.chase.snap(this.bike);
+    // From the menu, glide from the orbiting camera into the chase view
+    // instead of cutting (the cut read as a flash). Restarts snap.
+    if (fromMenu) this.chase.takeOver(this.bike);
+    else this.chase.snap(this.bike);
   }
 
   togglePause() {
@@ -229,8 +325,9 @@ export class Game {
         combo: { multiplier: sc.multiplier, pending: Math.round(sc.pending), chain: sc.chain, timer: sc.timer },
       });
     }
-    this.renderer.render(this.scene, this.camera);
+    // Resolution changes must happen before rendering, or a blank frame flashes.
     this.scaler.update(dt);
+    this.renderer.render(this.scene, this.camera);
   }
 
   forward() {

@@ -28,9 +28,18 @@ export class BikeController {
     this.world = world;
     this.pos = new THREE.Vector3();
     this.events = [];
+    // Bike + rider upgrade stats (see computeStats in gameplay/Catalog.js).
+    this.setStats({ topSpeed: CONFIG.bike.maxSpeed, accel: 5.5, handling: 1, air: 1, landing: 1 });
     this.near = { i: 0, dist: 0, lat: 0 };
     this.suspension = { front: 0.04, rear: 0.04, vf: 0, vr: 0 };
     this.reset(CONFIG.startIndex, 0);
+  }
+
+  /** Applies bike/upgrade stats. Air drag is tuned so `topSpeed` is reachable. */
+  setStats(stats) {
+    this.stats = stats;
+    // Drag ∝ 1/topSpeed², so a faster bike settles at a proportionally higher speed.
+    this.dragCoef = 0.0032 * (CONFIG.bike.maxSpeed / stats.topSpeed) ** 2;
   }
 
   /** Places the bike on the trail at station `i`, facing downhill. */
@@ -112,21 +121,21 @@ export class BikeController {
 
       // Auto-pedal when slow so the bike always keeps rolling downhill.
       this.pedalling = c.pedal || (this.speed < 5 && !c.brake);
-      if (this.pedalling) acc += (c.pedal ? 5.5 : 3) * clamp(1 - this.speed / 15, 0, 1);
+      if (this.pedalling) acc += (c.pedal ? this.stats.accel : 3) * clamp(1 - this.speed / 15, 0, 1);
       this.braking = c.brake && this.speed > 0.5;
       if (this.braking) acc -= 8.5;
 
       const off = this.offTrack ? 1 : 0;
-      acc -= 0.3 + 0.0032 * this.speed * this.speed + off * (1.4 + 0.012 * this.speed * this.speed);
+      acc -= 0.3 + this.dragCoef * this.speed * this.speed + off * (1.4 + 0.012 * this.speed * this.speed);
 
       this.drifting = c.drift && this.speed > 7 && Math.abs(c.steer) > 0.2;
       if (this.drifting) acc -= 2.2;
 
-      this.speed = clamp(this.speed + acc * dt, 0, CONFIG.bike.maxSpeed);
+      this.speed = clamp(this.speed + acc * dt, 0, this.stats.topSpeed);
 
       // --- Steering --------------------------------------------------------
       const grip = this.drifting ? 1.6 : 1;
-      const rate = lerp(2.3, 1.05, clamp(this.speed / 24, 0, 1)) * clamp(this.speed / 2.5, 0, 1) * grip;
+      const rate = lerp(2.3, 1.05, clamp(this.speed / 24, 0, 1)) * clamp(this.speed / 2.5, 0, 1) * grip * this.stats.handling;
       this.moveYaw -= this.steer * rate * dt;
       // While drifting the rear steps out, so the bike faces into the turn.
       this.slip = damp(this.slip, this.drifting ? -this.steer * 0.5 : 0, this.drifting ? 5 : 8, dt);
@@ -258,12 +267,12 @@ export class BikeController {
 
     // Spin around the vertical axis.
     const spinIn = L.steer ? 0 : c.steer;
-    if (spinIn !== 0) this.yaw -= spinIn * SPIN_RATE * dt;
+    if (spinIn !== 0) this.yaw -= spinIn * SPIN_RATE * this.stats.air * dt;
     else this.yaw -= wrapAngle(this.yaw - this.moveYaw) * (1 - Math.exp(-SPIN_ASSIST * dt));
 
     // Flip around the axles' axis (positive pitch = nose down).
     const flipIn = (c.pedal && !L.pedal ? 1 : 0) - (c.brake && !L.brake ? 1 : 0);
-    if (flipIn !== 0) this.flip += flipIn * FLIP_RATE * dt;
+    if (flipIn !== 0) this.flip += flipIn * FLIP_RATE * this.stats.air * dt;
     else this.flip = damp(this.flip, Math.round(this.flip / TAU) * TAU, FLIP_ASSIST, dt);
 
     // Body tricks: blend the pose in/out and time how long it is held.
@@ -287,10 +296,11 @@ export class BikeController {
 
     if (this.superman > 0.45) return this.crash('Feet off the pedals!');
     if (this.noHander > 0.45) return this.crash('No hands on the bars!');
-    if ((airTime > 0.25 && yawErr > 1.25) || pitchErr > 0.85) return this.crash('Bad landing');
+    const tol = this.stats.landing; // upgrades widen every landing window
+    if ((airTime > 0.25 && yawErr > 1.25 * tol) || pitchErr > 0.85 * tol) return this.crash('Bad landing');
 
     let quality = 'clean';
-    if (yawErr > 0.5 || pitchErr > 0.45) {
+    if (yawErr > 0.5 * tol || pitchErr > 0.45 * tol) {
       quality = 'sketchy';
       this.speed *= 0.75;
     }

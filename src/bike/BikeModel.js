@@ -81,13 +81,13 @@ function makeWheel(m) {
 }
 
 /** Front number plate texture. */
-function plateTexture(number) {
+function plateTexture(number, color) {
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const g = c.getContext('2d');
   g.fillStyle = '#f5f5f2';
   g.fillRect(0, 0, 128, 128);
-  g.fillStyle = '#ff5a1f';
+  g.fillStyle = color;
   g.fillRect(0, 0, 128, 22);
   g.fillStyle = '#111';
   g.font = 'italic 900 78px system-ui, sans-serif';
@@ -114,14 +114,23 @@ export class BikeModel {
       jerseyAccent: 0xff5a1f,
       pants: 0x2a2e35,
       helmet: 0xf1f1ee,
+      rim: 0x2a2c30,
+      stanchion: 0xd7a246,
+      finish: 'gloss', // 'gloss' | 'matte' | 'metallic'
+      number: 7,
       ...colors,
     };
+    const finish = {
+      gloss: { roughness: 0.32, metalness: 0.25, clearcoat: 1 },
+      matte: { roughness: 0.78, metalness: 0.05, clearcoat: 0 },
+      metallic: { roughness: 0.22, metalness: 0.85, clearcoat: 0.6 },
+    }[col.finish] ?? {};
     const m = {
-      frame: new THREE.MeshPhysicalMaterial({ color: col.frame, roughness: 0.32, metalness: 0.25, clearcoat: 1, clearcoatRoughness: 0.12 }),
+      frame: new THREE.MeshPhysicalMaterial({ color: col.frame, clearcoatRoughness: 0.12, ...finish }),
       accent: new THREE.MeshStandardMaterial({ color: col.accent, roughness: 0.45, metalness: 0.4 }),
-      stanchion: new THREE.MeshStandardMaterial({ color: 0xd7a246, roughness: 0.22, metalness: 1 }),
+      stanchion: new THREE.MeshStandardMaterial({ color: col.stanchion, roughness: 0.22, metalness: 1 }),
       rubber: new THREE.MeshStandardMaterial({ color: 0x18181a, roughness: 0.95 }),
-      rim: new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.4, metalness: 0.8 }),
+      rim: new THREE.MeshStandardMaterial({ color: col.rim, roughness: 0.4, metalness: 0.8 }),
       metal: new THREE.MeshStandardMaterial({ color: 0xb9bdc4, roughness: 0.3, metalness: 1 }),
       rotor: new THREE.MeshStandardMaterial({ color: 0xd0d3d8, roughness: 0.25, metalness: 1, side: THREE.DoubleSide }),
       spring: new THREE.MeshStandardMaterial({ color: col.spring, roughness: 0.35, metalness: 0.5 }),
@@ -247,7 +256,7 @@ export class BikeModel {
     }
     const plate = new THREE.Mesh(
       new THREE.PlaneGeometry(0.2, 0.18),
-      new THREE.MeshStandardMaterial({ map: plateTexture('7'), roughness: 0.6, side: THREE.DoubleSide })
+      new THREE.MeshStandardMaterial({ map: plateTexture(String(col.number), `#${new THREE.Color(col.frame).getHexString()}`), roughness: 0.6, side: THREE.DoubleSide })
     );
     plate.position.set(0, -0.02, 0.1);
     plate.castShadow = true;
@@ -380,6 +389,21 @@ export class BikeModel {
       shift: -bike.lean * 0.06,
       stretch: sm,
     });
+  }
+
+  /** Frees GPU memory when the model is replaced (e.g. in the garage). */
+  dispose() {
+    const seen = new Set();
+    this.root.traverse((o) => {
+      o.geometry?.dispose();
+      for (const mat of [].concat(o.material ?? [])) {
+        if (seen.has(mat)) continue;
+        seen.add(mat);
+        mat.map?.dispose();
+        mat.dispose();
+      }
+    });
+    this.root.removeFromParent();
   }
 
   toBody(obj, out) {

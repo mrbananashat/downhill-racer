@@ -20,18 +20,29 @@ export const CONFIG = {
   startIndex: 4, // track station (metres) where the rider starts
 };
 
-/** Picks sensible graphics settings for phones/tablets vs. desktops. */
+/** Picks sensible build-time settings for phones/tablets vs. desktops. */
 export function detectQuality() {
   const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
   const small = Math.min(window.innerWidth, window.innerHeight) < 600;
   const mobile = coarse || small;
   return {
     mobile,
-    maxPixelRatio: mobile ? 1.5 : 2,
-    shadowMapSize: mobile ? 1024 : 2048,
-    antialias: !mobile,
     grassPerMeter: mobile ? 7 : 16,
     treeAttempts: mobile ? 10000 : 17000,
-    textureSize: mobile ? 256 : 512,
+    textureSize: 512,
   };
+}
+
+/**
+ * Graphics presets the player can pick in Settings ('auto' picks by device).
+ * They change resolution and shadow detail live, without reloading.
+ */
+export function graphicsPreset(name, mobile) {
+  const presets = {
+    low: { maxRatio: 1, shadowMapSize: 1024 },
+    medium: { maxRatio: 1.5, shadowMapSize: 2048 },
+    high: { maxRatio: 2, shadowMapSize: 4096 },
+  };
+  if (name === 'auto') return mobile ? presets.medium : { maxRatio: 2, shadowMapSize: 2048 };
+  return presets[name] ?? presets.medium;
 }
