@@ -65,6 +65,9 @@ export class UI {
     click('btn-garage', h.garage);
     click('btn-settings', h.settings);
     click('btn-pause-settings', h.settings);
+    click('trail-prev', () => h.trail(-1));
+    click('trail-next', () => h.trail(1));
+    for (const b of document.querySelectorAll('#season-row button')) b.addEventListener('click', () => h.season(b.dataset.season));
   }
 
   setLoading(progress, label) {
@@ -72,13 +75,33 @@ export class UI {
     this.el.loadingLabel.textContent = label;
   }
 
-  ready({ trailName, length, jumps }) {
-    this.el.loading.classList.add('hidden');
-    this.el.ride.disabled = false;
-    $('btn-garage').disabled = false;
-    $('btn-settings').disabled = false;
-    $('menu-trail').textContent = trailName;
-    $('hud-trail').textContent = trailName;
+  /** While a trail is generating: show the loading bar and lock the buttons that need the world. */
+  setBusy(busy) {
+    this.el.loading.classList.toggle('hidden', !busy);
+    for (const id of ['btn-ride', 'btn-garage', 'btn-settings']) $(id).disabled = busy;
+    if (busy) this.setLoading(0, 'Loading…');
+  }
+
+  /** Shows a trail's name and description straight away (before it has loaded). */
+  previewTrail(trail, index) {
+    $('menu-trail').textContent = trail.name;
+    $('menu-trail-no').textContent = String(index + 1).padStart(2, '0');
+    $('menu-region').textContent = trail.region;
+    $('menu-blurb').textContent = trail.blurb;
+    $('menu-length').textContent = '–';
+    $('menu-jumps').textContent = '–';
+  }
+
+  previewSeason(id) {
+    for (const b of document.querySelectorAll('#season-row button')) b.classList.toggle('on', b.dataset.season === id);
+  }
+
+  ready({ trail, index, season, length, jumps }) {
+    $('trail-prev').disabled = false;
+    $('trail-next').disabled = false;
+    this.previewTrail(trail, index);
+    this.previewSeason(season.id);
+    $('hud-trail').textContent = `${trail.name} · ${season.name}`;
     $('menu-length').textContent = Math.round(length).toLocaleString();
     $('menu-jumps').textContent = jumps;
     this.el.total.textContent = Math.round(length).toLocaleString();

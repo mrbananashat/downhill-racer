@@ -13,6 +13,9 @@ export const DEFAULT_SETTINGS = {
   fov: 'normal', // 'normal' | 'wide'
   shake: true,
   units: 'kmh', // 'kmh' | 'mph'
+  master: 'high', // volumes: 'off' | 'low' | 'med' | 'high'
+  music: 'med',
+  sfx: 'high',
 };
 
 function defaults() {
@@ -27,6 +30,8 @@ function defaults() {
     ownedOutfits: ['summit'],
     upgrades: { speed: 0, handling: 0, air: 0, landing: 0 },
     settings: { ...DEFAULT_SETTINGS },
+    trail: 'pine-hollow',
+    season: 'summer',
   };
 }
 
@@ -121,6 +126,12 @@ export class Save {
     this.data.upgrades[id] = this.upgradeLevel(id) + 1;
     this.write();
     return true;
+  }
+
+  /** Remembers the chosen trail or season. */
+  setChoice(key, value) {
+    this.data[key] = value;
+    this.write();
   }
 
   get settings() {

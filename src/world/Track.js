@@ -9,7 +9,7 @@ import { clamp, smoothstep, wrapAngle } from '../utils/math.js';
  * Coordinate convention: the trail runs downhill towards -Z.
  */
 export class Track {
-  constructor({ rng, length, halfWidth }) {
+  constructor({ rng, length, halfWidth, wander: twist = 1 }) {
     this.halfWidth = halfWidth;
 
     // 1. Control points: a meandering line heading down the mountain.
@@ -24,7 +24,7 @@ export class Track {
         Math.sin(k * 0.62 + phaseA) * 34 +
         Math.sin(k * 0.27 + phaseB) * 46 +
         (rng() - 0.5) * 20;
-      ctrl.push(new THREE.Vector3(wander * ease, 0, -k * spacing));
+      ctrl.push(new THREE.Vector3(wander * ease * twist, 0, -k * spacing));
     }
 
     // 2. Smooth curve through them, sampled at even ~1 m spacing.

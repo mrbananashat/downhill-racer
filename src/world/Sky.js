@@ -25,6 +25,11 @@ const linearVec = (hex) => {
   return new THREE.Vector3(c.r, c.g, c.b);
 };
 
+/** Switches sky colours/sun (per season). Call before building the world. */
+export function setSky(palette) {
+  Object.assign(SKY, palette);
+}
+
 /** A gradient sky dome with a sun glow and drifting procedural clouds. */
 export function createSkyDome() {
   const uniforms = {

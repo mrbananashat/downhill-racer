@@ -29,6 +29,17 @@ export class Lighting {
     scene.add(this.sun.target);
   }
 
+  /** Season light: sky/ground fill colours, sun colour and strength. */
+  setSeason(season) {
+    const [sky, ground, intensity] = season.hemi;
+    this.hemi.color.set(sky);
+    this.hemi.groundColor.set(ground);
+    this.hemi.intensity = intensity;
+    this.sun.color.set(season.sky.sun);
+    this.sun.intensity = season.sunIntensity;
+    this.sunDir.set(...season.sky.sunDirection).normalize();
+  }
+
   /** Changes shadow sharpness at runtime (from the graphics setting). */
   setShadowSize(size) {
     const s = this.sun.shadow;

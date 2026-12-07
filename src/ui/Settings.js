@@ -1,5 +1,7 @@
 // Settings screen: every option applies immediately and is saved.
 
+const VOL = [['off', 'Off'], ['low', 'Low'], ['med', 'Med'], ['high', 'High']];
+
 const ROWS = [
   {
     key: 'quality',
@@ -16,6 +18,9 @@ const ROWS = [
   { key: 'fov', label: 'Field of view', options: [['normal', 'Normal'], ['wide', 'Wide']] },
   { key: 'shake', label: 'Camera shake', options: [[true, 'On'], [false, 'Off']] },
   { key: 'units', label: 'Speed units', options: [['kmh', 'km/h'], ['mph', 'mph']] },
+  { key: 'master', label: 'Master volume', options: VOL },
+  { key: 'music', label: 'Music', options: VOL },
+  { key: 'sfx', label: 'Sound effects', options: VOL },
 ];
 
 export class Settings {

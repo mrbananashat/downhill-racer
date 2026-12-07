@@ -407,3 +407,40 @@ body.touch .speed-value { font-size: 48px; }
   .garage-panel { justify-content: flex-end; }
   .garage-body { max-height: 40vh; }
 }
+
+/* ---------- Trail & season pickers ---------- */
+.trail-top { display: flex; align-items: center; gap: 8px; }
+.trail-top .trail-name { flex: 1; }
+.trail-arrow {
+  appearance: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink);
+  font: 900 20px/1 var(--font);
+  cursor: pointer;
+}
+.trail-arrow:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); }
+.trail-arrow:disabled { opacity: 0.35; cursor: default; }
+.trail-blurb { font-size: 13px; color: var(--ink); opacity: 0.85; margin-top: 6px; }
+.season-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.season-row button {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--muted);
+  font: 800 12px var(--font);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 9px 4px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.season-row button.on { color: #fff; border-color: transparent; }
+.season-row button[data-season='spring'].on { background: #4fae5a; }
+.season-row button[data-season='summer'].on { background: #e9a21b; }
+.season-row button[data-season='autumn'].on { background: #d0582a; }
+.season-row button[data-season='winter'].on { background: #4b8fd6; }
+.settings-body { max-height: min(62vh, 620px); overflow-y: auto; padding-right: 4px; }

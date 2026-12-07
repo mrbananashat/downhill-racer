@@ -7,7 +7,7 @@ import { clamp, smoothstep } from '../utils/math.js';
  * Atmospheric haze is applied per vertex (after lighting) so they fade into
  * the sky colour with distance.
  */
-export function buildMountains({ noise, center, baseY }) {
+export function buildMountains({ noise, center, baseY, snowLine = 480, forestColor = '#2c4128' }) {
   const seg = 240;
   const rings = 28;
   const r0 = 1900;
@@ -56,7 +56,7 @@ export function buildMountains({ noise, center, baseY }) {
   // Colour by altitude and slope: forest, rock, snow.
   const n = geo.attributes.normal;
   const col = new Float32Array(verts * 3);
-  const forest = new THREE.Color('#2c4128');
+  const forest = new THREE.Color(forestColor);
   const rock = new THREE.Color('#77777a');
   const snow = new THREE.Color('#f4f7fb');
   const c = new THREE.Color();
@@ -65,7 +65,7 @@ export function buildMountains({ noise, center, baseY }) {
     const up = n.getY(v);
     const jitter = noise(pos[v * 3] / 90, pos[v * 3 + 2] / 90) * 70;
     c.copy(forest).lerp(rock, smoothstep(180, 330, y + jitter) * 0.9 + (1 - up) * 0.4);
-    const snowAmt = smoothstep(480, 560, y + jitter) * smoothstep(0.45, 0.7, up);
+    const snowAmt = smoothstep(snowLine, snowLine + 80, y + jitter) * smoothstep(0.45, 0.7, up);
     c.lerp(snow, snowAmt);
     col[v * 3] = c.r; col[v * 3 + 1] = c.g; col[v * 3 + 2] = c.b;
   }

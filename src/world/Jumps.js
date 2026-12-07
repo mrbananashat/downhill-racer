@@ -1,10 +1,14 @@
 import * as THREE from 'three';
 import { smoothstep } from '../utils/math.js';
 
-const LENGTH = 6.5; // metres from take-off start to lip
-const HEIGHT = 1.45; // lip height
+const BASE_LENGTH = 6.5; // metres from take-off start to lip
+const BASE_HEIGHT = 1.45; // lip height
 const WIDTH = 4.0;
 const EDGE = 0.7; // rounded side shoulders
+
+// Set per trail by the Jumps constructor (trails have bigger or smaller kickers).
+let LENGTH = BASE_LENGTH;
+let HEIGHT = BASE_HEIGHT;
 
 /** Kicker profile: a smooth curved transition ending at the lip. */
 function profile(u) {
@@ -16,17 +20,19 @@ function profile(u) {
  * heightAt(), which matches the generated mesh exactly.
  */
 export class Jumps {
-  constructor({ track, terrain, rng, material }) {
+  constructor({ track, terrain, rng, material, gap = [150, 90], scale = 1, straightness = 0.012 }) {
+    LENGTH = BASE_LENGTH * Math.sqrt(scale);
+    HEIGHT = BASE_HEIGHT * scale;
     this.list = [];
     this.group = new THREE.Group();
     this.group.name = 'jumps';
 
-    let s = 150;
+    let s = Math.min(150, gap[0] + 40);
     while (s < track.length - 140) {
       const i = Math.round(s / track.ds);
       let maxCurv = 0;
       for (let k = i - 15; k < i + 35 && k < track.count; k++) maxCurv = Math.max(maxCurv, Math.abs(track.curv[k]));
-      if (maxCurv < 0.012) {
+      if (maxCurv < straightness) {
         this.list.push({
           i,
           x: track.px[i],
@@ -36,7 +42,7 @@ export class Jumps {
           rx: track.rightX(i),
           rz: track.rightZ(i),
         });
-        s += 150 + rng() * 90;
+        s += gap[0] + rng() * gap[1];
       } else {
         s += 12;
       }

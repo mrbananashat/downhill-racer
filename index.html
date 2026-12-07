@@ -67,10 +67,21 @@
             <p class="tagline">Downhill Mountain Biking</p>
           </div>
           <div class="trail-card">
-            <div class="trail-name">Trail 01 · <span id="menu-trail">Pine Hollow</span></div>
-            <div class="trail-meta">Alpine Forest · <span id="menu-length">–</span> m · <span id="menu-jumps">–</span> kickers</div>
+            <div class="trail-top">
+              <button id="trail-prev" class="trail-arrow" aria-label="Previous trail" disabled>‹</button>
+              <div class="trail-name">Trail <span id="menu-trail-no">01</span> · <span id="menu-trail">Pine Hollow</span></div>
+              <button id="trail-next" class="trail-arrow" aria-label="Next trail" disabled>›</button>
+            </div>
+            <div class="trail-meta"><span id="menu-region">Alpine Forest</span> · <span id="menu-length">–</span> m · <span id="menu-jumps">–</span> kickers</div>
+            <div class="trail-blurb" id="menu-blurb"></div>
             <div class="trail-best">Best score <span id="menu-best-score">—</span> · Best time <span id="menu-best-time">—</span></div>
             <div class="trail-best">Coins <span id="menu-coins">0</span></div>
+          </div>
+          <div class="season-row" id="season-row">
+            <button data-season="spring">Spring</button>
+            <button data-season="summer">Summer</button>
+            <button data-season="autumn">Autumn</button>
+            <button data-season="winter">Winter</button>
           </div>
           <div id="loading">
             <div class="bar"><div class="fill" id="loading-fill"></div></div>

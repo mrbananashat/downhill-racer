@@ -28,6 +28,7 @@ export class BikeController {
     this.world = world;
     this.pos = new THREE.Vector3();
     this.events = [];
+    this.grip = 1; // season surface grip (winter snow < 1)
     // Bike + rider upgrade stats (see computeStats in gameplay/Catalog.js).
     this.setStats({ topSpeed: CONFIG.bike.maxSpeed, accel: 5.5, handling: 1, air: 1, landing: 1 });
     this.near = { i: 0, dist: 0, lat: 0 };
@@ -135,10 +136,10 @@ export class BikeController {
 
       // --- Steering --------------------------------------------------------
       const grip = this.drifting ? 1.6 : 1;
-      const rate = lerp(2.3, 1.05, clamp(this.speed / 24, 0, 1)) * clamp(this.speed / 2.5, 0, 1) * grip * this.stats.handling;
+      const rate = lerp(2.3, 1.05, clamp(this.speed / 24, 0, 1)) * clamp(this.speed / 2.5, 0, 1) * grip * this.stats.handling * this.grip;
       this.moveYaw -= this.steer * rate * dt;
       // While drifting the rear steps out, so the bike faces into the turn.
-      this.slip = damp(this.slip, this.drifting ? -this.steer * 0.5 : 0, this.drifting ? 5 : 8, dt);
+      this.slip = damp(this.slip, this.drifting ? -this.steer * 0.5 * (2 - this.grip) : 0, this.drifting ? 5 : 8, dt);
       this.yaw = this.moveYaw + this.slip;
 
       // --- Lean ------------------------------------------------------------
@@ -234,6 +235,7 @@ export class BikeController {
   }
 
   takeOff(c) {
+    this.events.push({ type: 'takeoff' });
     this.airborne = true;
     this.airTime = 0;
     this.airPitch = this.pitch;

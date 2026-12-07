@@ -5,7 +5,46 @@ import * as THREE from 'three';
  */
 export const sharedUniforms = {
   uTime: { value: 0 },
+  uSnow: { value: 0 }, // 0..1 snow cover (winter)
+  uGrassTint: { value: new THREE.Vector3(1, 1, 1) }, // season colour of grass
 };
+
+/**
+ * Wraps a material's onBeforeCompile so several shader tweaks can stack, and
+ * gives the combination its own program cache key.
+ */
+function chain(material, key, fn) {
+  const prev = material.onBeforeCompile;
+  const prevKey = material.customProgramCacheKey.call(material);
+  material.onBeforeCompile = (shader, renderer) => {
+    prev.call(material, shader, renderer);
+    fn(shader);
+  };
+  material.customProgramCacheKey = () => `${prevKey}|${key}`;
+  return material;
+}
+
+/**
+ * Snow on upward-facing surfaces (tree tiers, rock tops, kickers). Strength is
+ * scaled by the shared uSnow uniform, so it only shows in winter.
+ */
+export function addSnow(material, strength = 1, threshold = 0.35) {
+  return chain(material, `snow${strength}:${threshold}`, (shader) => {
+    shader.uniforms.uSnow = sharedUniforms.uSnow;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uSnow;')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        {
+          vec3 upV = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+          float upness = dot(normalize(vNormal), upV);
+          float snowAmt = smoothstep(${threshold.toFixed(2)}, ${(threshold + 0.35).toFixed(2)}, upness) * uSnow * ${strength.toFixed(2)};
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.96, 1.0), snowAmt);
+        }`
+      );
+  });
+}
 
 /**
  * Terrain material: a standard PBR material whose base colour is blended in
@@ -21,6 +60,8 @@ export function createTerrainMaterial(tex) {
     shader.uniforms.tDirt = { value: tex.dirt.map };
     shader.uniforms.tRock = { value: tex.rock.map };
     shader.uniforms.tMacro = { value: tex.macro };
+    shader.uniforms.uSnow = sharedUniforms.uSnow;
+    shader.uniforms.uGrassTint = sharedUniforms.uGrassTint;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -47,6 +88,8 @@ export function createTerrainMaterial(tex) {
         uniform sampler2D tDirt;
         uniform sampler2D tRock;
         uniform sampler2D tMacro;
+        uniform float uSnow;
+        uniform vec3 uGrassTint;
         varying float vTrail;
         varying vec3 vWPos;
         varying vec3 vWNrm;`
@@ -64,6 +107,8 @@ export function createTerrainMaterial(tex) {
         grass *= mix(vec3(0.78, 0.86, 0.66), vec3(1.18, 1.1, 0.86), macro);
         grass = mix(grass, grass * vec3(1.25, 1.12, 0.7), smoothstep(0.62, 0.85, macro2) * 0.6);
 
+        grass *= uGrassTint;
+
         vec3 dirt = texture2D(tDirt, wuv * 0.26).rgb;
 
         // Tri-planar rock for steep ground.
@@ -79,6 +124,15 @@ export function createTerrainMaterial(tex) {
 
         vec3 ground = mix(grass, dirt, dirtMask);
         ground = mix(ground, rock, rockMask);
+
+        // Winter: snow settles on flatter ground; the trail is packed and
+        // patchy, so some dirt shows through where riders have worn it.
+        if (uSnow > 0.0) {
+          float flatness = smoothstep(0.55, 0.85, nrmW.y + (macro2 - 0.5) * 0.25);
+          vec3 snowCol = vec3(0.9, 0.93, 0.98) * (0.92 + macro * 0.12);
+          float packed = 1.0 - dirtMask * smoothstep(0.35, 0.75, macro2 + texture2D(tMacro, wuv * 0.09).r * 0.5);
+          ground = mix(ground, snowCol, uSnow * flatness * mix(0.55, 1.0, packed));
+        }
         diffuseColor.rgb *= ground;
         `
       );

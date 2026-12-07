@@ -1,13 +1,6 @@
 // Central tuning values. Tweak these to change the feel of the game.
 
 export const CONFIG = {
-  seed: 20261206,
-  trail: {
-    id: 'pine-hollow',
-    name: 'Pine Hollow',
-    length: 1650, // metres of trail (approx.)
-    halfWidth: 3.1, // half the rideable trail width in metres
-  },
   terrain: {
     cell: 2.5, // metres between terrain vertices
     margin: 130, // metres of detailed terrain either side of the trail
@@ -15,10 +8,73 @@ export const CONFIG = {
   },
   bike: {
     gravity: 9.81,
-    maxSpeed: 31, // m/s (~112 km/h)
+    maxSpeed: 31, // m/s (~112 km/h) – the reference top speed
   },
   startIndex: 4, // track station (metres) where the rider starts
 };
+
+/**
+ * The trails (maps). Each one is generated from its seed, so it is the same
+ * every time, and its numbers shape the mountain and the riding:
+ *   grade       – average steepness of the mountainside
+ *   relief      – how lumpy the natural terrain is
+ *   wander      – how twisty the trail is
+ *   trees/rocks – density multipliers
+ *   jumpGap     – [min, random extra] metres between kickers
+ *   jumpScale   – kicker size
+ */
+export const TRAILS = [
+  {
+    id: 'pine-hollow',
+    name: 'Pine Hollow',
+    region: 'Alpine Forest',
+    blurb: 'Flowing forest singletrack with big kickers. A classic.',
+    seed: 20261206,
+    length: 1650,
+    halfWidth: 3.1,
+    grade: 0.19,
+    relief: 1,
+    wander: 1,
+    trees: 1,
+    rocks: 1,
+    jumpGap: [150, 90],
+    jumpScale: 1,
+  },
+  {
+    id: 'glacier-ridge',
+    name: 'Glacier Ridge',
+    region: 'High Alpine',
+    blurb: 'Steep, fast and rocky above the tree line. Huge air.',
+    seed: 77031,
+    length: 2000,
+    halfWidth: 2.9,
+    grade: 0.26,
+    relief: 1.45,
+    wander: 0.75,
+    trees: 0.35,
+    rocks: 2.4,
+    jumpGap: [175, 80],
+    jumpScale: 1.25,
+  },
+  {
+    id: 'foxglove-flow',
+    name: 'Foxglove Flow',
+    region: 'Valley Woods',
+    blurb: 'Twisty jump line through dense woods. Kickers come thick and fast.',
+    seed: 4410,
+    length: 1500,
+    halfWidth: 3.4,
+    grade: 0.15,
+    relief: 0.7,
+    wander: 1.35,
+    trees: 1.35,
+    rocks: 0.6,
+    jumpGap: [85, 45],
+    jumpScale: 0.85,
+  },
+];
+
+export const trailById = (id) => TRAILS.find((t) => t.id === id) ?? TRAILS[0];
 
 /** Picks sensible build-time settings for phones/tablets vs. desktops. */
 export function detectQuality() {

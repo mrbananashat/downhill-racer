@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { addTriplanar, addWind } from './materials.js';
+import { addTriplanar, addWind, addSnow } from './materials.js';
 import { clamp, lerp } from '../utils/math.js';
 
 /** Grid-based lookup of round obstacles (tree trunks, boulders) for collisions. */
@@ -150,6 +150,53 @@ function makeTuft(rng) {
   return geo;
 }
 
+// Wildflower colours (spring): foxglove pink, buttercup, daisy white, violet.
+const FLOWERS = [
+  new THREE.Color('#ff6fb5'),
+  new THREE.Color('#ffd23a'),
+  new THREE.Color('#ffffff'),
+  new THREE.Color('#a77bff'),
+];
+
+/**
+ * A little clump of wildflowers: green stems with a blossom on each. The
+ * blossoms are white in the geometry, so the instance colour sets their hue;
+ * stems are dark enough that the tint barely shows on them.
+ */
+function makeFlowers(rng) {
+  const pos = [];
+  const col = [];
+  const nrm = [];
+  const stem = [0.09, 0.2, 0.05];
+  const petal = [1, 1, 1];
+  for (let k = 0; k < 4; k++) {
+    const a = rng() * Math.PI * 2;
+    const cx = Math.cos(a) * 0.12 * rng();
+    const cz = Math.sin(a) * 0.12 * rng();
+    const h = 0.32 + rng() * 0.25;
+    const w = 0.018;
+    pos.push(cx - w, 0, cz, cx + w, 0, cz, cx, h, cz);
+    col.push(...stem, ...stem, ...stem);
+    nrm.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+    // Blossom: a cup of five petals opening upwards, so it reads from the
+    // rider's low viewpoint as well as from above.
+    const r = 0.08 + rng() * 0.04;
+    for (let p = 0; p < 5; p++) {
+      const pa = (p / 5) * Math.PI * 2 + a;
+      const pb = pa + (Math.PI * 2) / 5;
+      const up = r * 0.9;
+      pos.push(cx, h, cz, cx + Math.cos(pa) * r, h + up, cz + Math.sin(pa) * r, cx + Math.cos(pb) * r, h + up, cz + Math.sin(pb) * r);
+      col.push(...petal, ...petal, ...petal);
+      nrm.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  return geo;
+}
+
 // ---------------------------------------------------------------------------
 
 /**
@@ -157,7 +204,8 @@ function makeTuft(rng) {
  * bucketed into chunks along the trail so off-screen chunks are culled.
  */
 export class Vegetation {
-  constructor({ track, terrain, jumps, rng, noise, textures, quality, farBounds }) {
+  constructor({ track, terrain, jumps, rng, noise, textures, quality, farBounds, season, trail }) {
+    const look = season.tree;
     this.group = new THREE.Group();
     this.group.name = 'vegetation';
     this.colliders = new SpatialHash(6);
@@ -172,7 +220,7 @@ export class Vegetation {
 
     // --- Trees -------------------------------------------------------------
     const treeGeos = [makePine(rng, 5, 2.1, 9), makePine(rng, 6, 1.8, 11.5), makePine(rng, 4, 2.3, 7.5)];
-    const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0 });
+    const treeMat = addSnow(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0 }), 1, 0.15);
     const trees = new Map(); // "chunk:variant" -> matrices/colours
     const tint = new THREE.Color();
     const pushTree = (bucketKey, x, y, z, s) => {
@@ -183,13 +231,16 @@ export class Vegetation {
       let b = trees.get(bucketKey);
       if (!b) trees.set(bucketKey, (b = { m: [], c: [] }));
       b.m.push(dummy.matrix.clone());
-      tint.setHSL(0.27 + (rng() - 0.5) * 0.05, 0.25 + rng() * 0.2, 0.42 + rng() * 0.14);
+      tint.setHSL(look.hue + (rng() - 0.5) * 0.05, look.sat + rng() * 0.2, look.light + rng() * 0.14);
+      // Autumn: larches among the spruce turn gold and orange.
+      // (The pine's vertex colours are green, so the tint has to push red hard.)
+      if (look.goldChance > 0 && rng() < look.goldChance) tint.setRGB(4.6 + rng() * 2, 1.25 + rng() * 0.7, 0.3);
       b.c.push(tint.clone().multiplyScalar(2.1));
     };
 
     const spanX = terrain.maxX - terrain.minX;
     const spanZ = terrain.maxZ - terrain.minZ;
-    for (let n = 0; n < quality.treeAttempts; n++) {
+    for (let n = 0; n < quality.treeAttempts * trail.trees; n++) {
       const x = terrain.minX + rng() * spanX;
       const z = terrain.minZ + rng() * spanZ;
       const d = track.nearest(x, z, 60, near) ? near.dist : 999;
@@ -243,6 +294,7 @@ export class Vegetation {
       textures.rock.map,
       0.35
     );
+    addSnow(rockMat, 1, 0.3);
     const rocks = new Map();
     const pushRock = (x, z, size, embed) => {
       terrain.normalAt(x, z, nrm);
@@ -259,7 +311,7 @@ export class Vegetation {
     };
     // Along the trail edges.
     for (let i = 10; i < track.count; i += 3) {
-      if (rng() > 0.32) continue;
+      if (rng() > 0.32 * trail.rocks) continue;
       const side = rng() < 0.5 ? -1 : 1;
       const lat = side * (hw + 1.6 + rng() ** 1.5 * 9);
       const x = track.px[i] + track.rightX(i) * lat;
@@ -269,7 +321,7 @@ export class Vegetation {
       pushRock(x, z, big ? 0.8 + rng() * 0.8 : 0.18 + rng() * 0.35, 0.3);
     }
     // Scattered across the hillsides, more on steep ground.
-    for (let n = 0; n < 2600; n++) {
+    for (let n = 0; n < 2600 * trail.rocks; n++) {
       const x = terrain.minX + rng() * spanX;
       const z = terrain.minZ + rng() * spanZ;
       if (track.nearest(x, z, 8, near) && near.dist < hw + 3) continue;
@@ -295,9 +347,11 @@ export class Vegetation {
       0.22
     );
     const tufts = new Map();
+    const flowers = new Map();
+    const flowerGeo = makeFlowers(rng);
     const gc = new THREE.Color();
     for (let i = 0; i < track.count; i++) {
-      for (let g = 0; g < quality.grassPerMeter; g++) {
+      for (let g = 0; g < Math.round(quality.grassPerMeter * season.tuft.density); g++) {
         const side = rng() < 0.5 ? -1 : 1;
         const lat = side * (hw + 0.5 + rng() ** 1.6 * 22);
         const along = (rng() - 0.5) * track.ds;
@@ -315,11 +369,31 @@ export class Vegetation {
         let b = tufts.get(key);
         if (!b) tufts.set(key, (b = { m: [], c: [] }));
         b.m.push(dummy.matrix.clone());
-        gc.setRGB(0.85 + rng() * 0.3, 0.85 + rng() * 0.3, 0.7 + rng() * 0.3);
+        const tt = season.tuft.tint;
+        gc.setRGB((0.85 + rng() * 0.3) * tt[0], (0.85 + rng() * 0.3) * tt[1], (0.7 + rng() * 0.3) * tt[2]);
+        // Spring wildflowers replace some tufts.
+        if (season.tuft.flowers > 0 && rng() < season.tuft.flowers) {
+          let f = flowers.get(key);
+          if (!f) flowers.set(key, (f = { m: [], c: [] }));
+          f.m.push(dummy.matrix.clone());
+          f.c.push(FLOWERS[Math.floor(rng() * FLOWERS.length)]);
+          b.m.pop();
+          continue;
+        }
         b.c.push(gc.clone());
       }
     }
+    for (const f of flowers.values()) {
+      const mesh = new THREE.InstancedMesh(flowerGeo, grassMat, f.m.length);
+      f.m.forEach((m, i) => {
+        mesh.setMatrixAt(i, m);
+        mesh.setColorAt(i, f.c[i]);
+      });
+      mesh.computeBoundingSphere();
+      this.group.add(mesh);
+    }
     for (const b of tufts.values()) {
+      if (b.m.length === 0) continue;
       const mesh = new THREE.InstancedMesh(tuftGeo, grassMat, b.m.length);
       b.m.forEach((m, i) => {
         mesh.setMatrixAt(i, m);

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { smoothstep } from '../utils/math.js';
+import { addSnow } from './materials.js';
 
 /**
  * The packed-dirt trail: a ribbon mesh draped over the terrain, textured with
@@ -23,6 +24,7 @@ export function buildTrailSurface({ track, terrain, textures, noise }) {
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
+  addSnow(material, 0.55, 0.3); // winter: packed snow over the dirt
 
   const hw = track.halfWidth;
   const outer = hw + 1.5;

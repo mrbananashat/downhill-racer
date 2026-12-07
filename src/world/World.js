@@ -5,11 +5,13 @@ import { nextFrame } from '../utils/math.js';
 import { Track } from './Track.js';
 import { Terrain, buildFarTerrain } from './Terrain.js';
 import { createTextures } from './Textures.js';
-import { createTerrainMaterial, addTriplanar, sharedUniforms } from './materials.js';
+import { createTerrainMaterial, addTriplanar, addSnow, sharedUniforms } from './materials.js';
 import { buildTrailSurface } from './TrailSurface.js';
 import { Jumps } from './Jumps.js';
 import { Vegetation } from './Vegetation.js';
-import { createSkyDome, createEnvironment, SKY } from './Sky.js';
+import { createSkyDome, createEnvironment, setSky, SKY } from './Sky.js';
+import { seasonSky } from './Seasons.js';
+import { Weather } from '../effects/Weather.js';
 import { buildMountains } from './Mountains.js';
 import { Lighting } from './Lighting.js';
 import { buildGate } from './Gates.js';
@@ -19,37 +21,49 @@ import { buildGate } from './Gates.js';
  * sky, lighting. Also answers physics questions (ground height, obstacles).
  */
 export class World {
-  constructor(scene, renderer, quality) {
+  /**
+   * @param {object} trail  an entry from TRAILS (config.js)
+   * @param {object} season an entry from SEASONS (Seasons.js)
+   */
+  constructor(scene, renderer, quality, trail, season) {
     this.scene = scene;
     this.renderer = renderer;
     this.quality = quality;
+    this.trail = trail;
+    this.season = season;
   }
 
   /** Generates the world step by step, reporting progress for the loading bar. */
   async build(onProgress) {
-    const rng = mulberry32(CONFIG.seed);
-    const noise = createNoise2D(mulberry32(CONFIG.seed + 1));
+    const trail = this.trail;
+    const season = this.season;
+    const rng = mulberry32(trail.seed);
+    const noise = createNoise2D(mulberry32(trail.seed + 1));
     const scene = this.scene;
+
+    // Season look: sky palette, grass colour and snow cover (shared uniforms).
+    setSky(seasonSky(season));
+    sharedUniforms.uSnow.value = season.snow;
+    sharedUniforms.uGrassTint.value.set(...season.grassTint);
+    const relief = trail.relief;
 
     // The natural mountainside: a long descent, a valley, and layered noise.
     this.natural = (x, z) => {
       const valley = (0.0016 * x * x) / (1 + Math.abs(x) / 120);
       return (
-        0.19 * z +
+        trail.grade * z +
         valley +
-        noise(x / 260, z / 260) * 26 +
-        noise(x / 95 + 13, z / 95) * 8 +
-        noise(x / 32, z / 32 + 7) * 2
+        (noise(x / 260, z / 260) * 26 + noise(x / 95 + 13, z / 95) * 8 + noise(x / 32, z / 32 + 7) * 2) * relief
       );
     };
 
     onProgress(0.05, 'Mixing paints');
     await nextFrame();
-    this.textures = createTextures(CONFIG.seed + 2, this.quality.textureSize);
+    this.textures = createTextures(trail.seed + 2, this.quality.textureSize);
 
     onProgress(0.2, 'Surveying the trail');
     await nextFrame();
-    this.track = new Track({ rng, length: CONFIG.trail.length, halfWidth: CONFIG.trail.halfWidth });
+    this.track = new Track({ rng, length: trail.length, halfWidth: trail.halfWidth, wander: trail.wander });
     this.track.computeProfile(this.natural);
 
     onProgress(0.3, 'Sculpting the mountain');
@@ -72,7 +86,17 @@ export class World {
       this.textures.dirt.map,
       0.3
     );
-    this.jumps = new Jumps({ track: this.track, terrain: this.terrain, rng, material: jumpMat });
+    addSnow(jumpMat, 0.7, 0.4);
+    this.jumps = new Jumps({
+      track: this.track,
+      terrain: this.terrain,
+      rng,
+      material: jumpMat,
+      gap: trail.jumpGap,
+      scale: trail.jumpScale,
+      // Twistier trails accept kickers on gentler bends, or they'd get none.
+      straightness: 0.012 * Math.max(1, trail.wander) ** 2,
+    });
     scene.add(this.jumps.group);
     scene.add(buildTrailSurface({ track: this.track, terrain: this.terrain, textures: this.textures, noise }));
 
@@ -87,6 +111,8 @@ export class World {
       textures: this.textures,
       quality: this.quality,
       farBounds: far.bounds,
+      season,
+      trail,
     });
     scene.add(this.vegetation.group);
 
@@ -96,7 +122,7 @@ export class World {
     scene.add(this.sky);
     scene.environment = createEnvironment(this.renderer, this.sky);
     scene.environmentIntensity = 0.55;
-    scene.fog = new THREE.FogExp2(SKY.horizon, 0.0013);
+    scene.fog = new THREE.FogExp2(SKY.horizon, season.fog);
 
     const mid = Math.floor(this.track.count / 2);
     scene.add(
@@ -104,10 +130,14 @@ export class World {
         noise,
         center: new THREE.Vector3(this.track.px[mid], 0, this.track.pz[mid]),
         baseY: this.track.height[mid] - 40,
+        snowLine: season.mountainSnow,
+        forestColor: season.mountainForest,
       })
     );
 
     this.lighting = new Lighting(scene);
+    this.lighting.setSeason(season);
+    this.weather = new Weather(scene, season.weather);
 
     // Start and finish arches.
     this.startGateIndex = CONFIG.startIndex + 7;
@@ -147,5 +177,28 @@ export class World {
     this.sky.material.uniforms.uTime.value = sharedUniforms.uTime.value;
     this.sky.position.copy(camera.position);
     this.lighting.update(focus);
+    this.weather.update(dt, camera);
+  }
+
+  /** Frees GPU memory for everything in the scene except `keep` objects. */
+  dispose(keep = []) {
+    const keepSet = new Set();
+    for (const k of keep) k.traverse((o) => keepSet.add(o));
+    const textures = new Set();
+    this.scene.traverse((o) => {
+      if (keepSet.has(o)) return;
+      o.geometry?.dispose();
+      for (const m of [].concat(o.material ?? [])) {
+        for (const v of Object.values(m)) if (v?.isTexture) textures.add(v);
+        m.dispose();
+      }
+      if (o.isLight && o.shadow?.map) o.shadow.map.dispose();
+    });
+    for (const t of Object.values(this.textures)) {
+      if (t.isTexture) textures.add(t);
+      else for (const v of Object.values(t)) if (v?.isTexture) textures.add(v);
+    }
+    for (const t of textures) t.dispose();
+    this.scene.environment?.dispose();
   }
 }

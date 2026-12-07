@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { CONFIG, detectQuality, graphicsPreset } from './config.js';
+import { CONFIG, TRAILS, trailById, detectQuality, graphicsPreset } from './config.js';
+import { SEASONS, seasonById } from './world/Seasons.js';
+import { AudioEngine } from './audio/AudioEngine.js';
 import { createRenderer, ResolutionScaler } from './core/Renderer.js';
 import { Input } from './core/Input.js';
 import { World } from './world/World.js';
@@ -18,8 +20,8 @@ import { Settings } from './ui/Settings.js';
 import { clamp, wrapAngle } from './utils/math.js';
 
 const PHYSICS_STEP = 1 / 120;
-const TRAIL = CONFIG.trail.id;
 const POINTS_PER_COIN = 100;
+const VOLUME = { off: 0, low: 0.3, med: 0.6, high: 1 };
 
 /**
  * Top-level game: owns the renderer, world, bike and UI, and runs the
@@ -31,7 +33,11 @@ export class Game {
     this.ui = new UI();
     this.input = new Input();
     this.save = new Save();
-    this.score = new Score((n) => this.ui.notify(n));
+    this.audio = new AudioEngine();
+    this.score = new Score((n) => {
+      this.ui.notify(n);
+      this.scoreSound(n);
+    });
     this.renderer = createRenderer(document.getElementById('canvas-root'));
     this.scaler = new ResolutionScaler(this.renderer);
     this.scene = new THREE.Scene();
@@ -44,15 +50,19 @@ export class Game {
   }
 
   async init() {
-    this.world = new World(this.scene, this.renderer, this.quality);
-    await this.world.build((p, label) => this.ui.setLoading(p, label));
+    // Browsers only start audio after a user gesture.
+    const unlock = () => this.audio.unlock();
+    window.addEventListener('pointerdown', unlock, true);
+    window.addEventListener('keydown', unlock, true);
+    // Every enabled button clicks; "back"-style buttons sound different.
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b || b.disabled) return;
+      const back = b.dataset.act === 'back' || b.classList.contains('ghost');
+      this.audio.ui(back ? 'back' : b.closest('.swatches, .seg, .season-row') ? 'select' : 'click');
+    });
 
-    this.bike = new BikeController(this.world);
-    this.chase = new ChaseCamera(this.camera, this.world);
-    this.applyLoadout();
-    this.applySettings();
-    this.dust = new Dust(this.scene);
-    this.nearMiss = new NearMiss(this.world);
+    await this.loadWorld(this.save.data.trail, this.save.data.season);
 
     this.input.bindTouch(document.getElementById('touch'));
     this.input.on('pause', () => {
@@ -72,10 +82,13 @@ export class Game {
       pause: () => this.togglePause(),
       garage: () => this.openGarage(),
       settings: () => this.openSettings(),
+      trail: (dir) => this.changeTrail(dir),
+      season: (id) => this.changeSeason(id),
     });
     this.garage = new Garage(document.getElementById('garage'), this.save, {
       preview: (bikeId, outfitId) => this.buildBikeModel(bikeId, outfitId),
       changed: () => this.ui.setRecords(this.records()),
+      purchased: () => this.audio.ui('buy'),
       close: () => this.closeGarage(),
     });
     this.settings = new Settings(document.getElementById('settings'), this.save, {
@@ -83,19 +96,109 @@ export class Game {
       close: () => this.closeSettings(),
     });
 
+    this.toMenu();
+    this.renderer.setAnimationLoop(() => this.frame());
+  }
+
+  // ---------------------------------------------------------------- trails & seasons
+
+  /**
+   * Builds (or rebuilds) the world for a trail and season. The bike, camera
+   * and effects carry over into the new scene; the old scene is freed.
+   */
+  async loadWorld(trailId, seasonId) {
+    if (this.loading) {
+      this.pendingWorld = [trailId, seasonId]; // load the latest pick when done
+      return;
+    }
+    this.loading = true;
+    const prevState = this.state;
+    this.state = 'loading';
+    this.ui.setBusy(true);
+    const trail = trailById(trailId);
+    const season = seasonById(seasonId);
+
+    const keep = [this.bikeModel?.root, this.dust?.points].filter(Boolean);
+    this.world?.dispose(keep);
+    const scene = new THREE.Scene();
+    const world = new World(scene, this.renderer, this.quality, trail, season);
+    await world.build((p, label) => this.ui.setLoading(p, label));
+    this.scene = scene;
+    this.world = world;
+    this.trail = trail;
+    this.season = season;
+
+    if (!this.bike) {
+      this.bike = new BikeController(world);
+      this.chase = new ChaseCamera(this.camera, world);
+      this.dust = new Dust(scene);
+      this.nearMiss = new NearMiss(world);
+    } else {
+      this.bike.world = this.chase.world = this.nearMiss.world = world;
+      scene.add(this.dust.points);
+    }
+    this.bike.grip = season.grip;
+    this.dust.material.uniforms.uColor.value.set(season.snow > 0.5 ? '#eef2f7' : '#b49a78'); // snow spray vs dirt
+    if (this.bikeModel) scene.add(this.bikeModel.root);
+    this.applyLoadout();
+    this.applySettings();
     this.resetBike();
     this.bikeModel.update(0, this.bike);
     this.chase.orbit(0, this.bike);
-    this.renderer.compile(this.scene, this.camera);
+    this.renderer.compile(scene, this.camera);
 
     this.ui.ready({
-      trailName: CONFIG.trail.name,
+      trail,
+      index: TRAILS.indexOf(trail),
+      season,
       length: this.raceLength(),
-      jumps: this.world.jumps.list.length,
+      jumps: world.jumps.list.length,
     });
     this.ui.setRecords(this.records());
-    this.toMenu();
-    this.renderer.setAnimationLoop(() => this.frame());
+    this.ui.setBusy(false);
+    this.state = prevState === 'loading' ? 'menu' : prevState;
+    this.loading = false;
+
+    if (this.pendingWorld) {
+      const [t, s] = this.pendingWorld;
+      this.pendingWorld = null;
+      if (t !== trail.id || s !== season.id) await this.loadWorld(t, s);
+    }
+  }
+
+  changeTrail(dir) {
+    if (this.state !== 'menu' && this.state !== 'loading') return;
+    const ids = TRAILS.map((t) => t.id);
+    const cur = this.pendingWorld?.[0] ?? this.save.data.trail ?? ids[0];
+    const next = ids[(ids.indexOf(cur) + dir + ids.length) % ids.length];
+    this.save.setChoice('trail', next);
+    this.ui.previewTrail(trailById(next), ids.indexOf(next));
+    this.loadWorld(next, this.save.data.season);
+  }
+
+  changeSeason(id) {
+    if ((this.state !== 'menu' && this.state !== 'loading') || id === this.save.data.season) return;
+    this.save.setChoice('season', id);
+    this.ui.previewSeason(id);
+    this.loadWorld(this.save.data.trail, id);
+  }
+
+  // ---------------------------------------------------------------- sound hooks
+
+  scoreSound(n) {
+    const a = this.audio;
+    if (n.type === 'action') {
+      if (n.name === 'Near Miss' || n.name === 'Razor Close') a.nearMiss();
+      if (n.kind === 'good' || /flip|360|720|Superman|No Hander|Air/.test(n.name)) a.trick(n.points, n.kind === 'good');
+      a.combo(n.multiplier);
+    } else if (n.type === 'bank') a.bank();
+    else if (n.type === 'lost') a.comboLost();
+  }
+
+  /** What the tyres are rolling on, for the tyre sound. */
+  surface() {
+    if (this.season.snow > 0.5) return 'snow';
+    return this.bike.offTrack ? 'grass' : 'dirt';
   }
 
   raceLength() {
@@ -111,6 +214,7 @@ export class Game {
 
   toMenu() {
     this.state = 'menu';
+    this.audio.setMusicMode('menu');
     this.overlay = null;
     this.ui.inRun = false;
     this.resetBike();
@@ -158,6 +262,7 @@ export class Game {
     this.chase.shakeScale = s.shake ? 1 : 0;
     this.chase.fovBoost = s.fov === 'wide' ? 8 : 0;
     this.ui.setUnits(s.units);
+    this.audio.setLevels({ master: VOLUME[s.master] ?? 1, music: VOLUME[s.music] ?? 0.6, sfx: VOLUME[s.sfx] ?? 1 });
   }
 
   openGarage() {
@@ -201,6 +306,7 @@ export class Game {
     this.lastCount = null;
     this.finishTimer = 0;
     this.state = 'countdown';
+    this.audio.setMusicMode('ride');
     this.ui.clearToasts();
     this.ui.screen(null);
     // From the menu, glide from the orbiting camera into the chase view
@@ -243,7 +349,7 @@ export class Game {
     const score = this.score.total;
     const coins = Math.floor(score / POINTS_PER_COIN);
     this.save.addCoins(coins);
-    const rec = this.save.recordRun(TRAIL, { score, time: this.stats.time, finished });
+    const rec = this.save.recordRun(this.trail.id, { score, time: this.stats.time, finished });
     this.finalStats = {
       finished,
       score,
@@ -255,14 +361,14 @@ export class Game {
       maxAir: this.stats.maxAir,
       bestTrick: this.score.bestTrick,
       maxMultiplier: this.score.maxMultiplier,
-      bestScore: this.save.bestScore(TRAIL),
+      bestScore: this.save.bestScore(this.trail.id),
       newBest: rec.newScore,
       newBestTime: rec.newTime,
     };
   }
 
   records() {
-    return { bestScore: this.save.bestScore(TRAIL), bestTime: this.save.bestTime(TRAIL), coins: this.save.coins };
+    return { bestScore: this.save.bestScore(this.trail.id), bestTime: this.save.bestTime(this.trail.id), coins: this.save.coins };
   }
 
   /** Metres of trail covered this run. */
@@ -276,6 +382,11 @@ export class Game {
     this.timer.update();
     const dt = Math.min(this.timer.getDelta(), 0.05);
     const bike = this.bike;
+    // While a new trail/season is generating, keep showing the last frame.
+    if (this.state === 'loading') {
+      this.audio.update(dt, null, { active: false, surface: 'dirt' });
+      return;
+    }
 
     switch (this.state) {
       case 'menu':
@@ -289,6 +400,7 @@ export class Game {
         if (n !== this.lastCount) {
           this.lastCount = n;
           this.ui.countdown(n > 0 ? String(n) : 'GO!');
+          this.audio.countdown(n);
           if (n <= 0) setTimeout(() => this.state === 'playing' && this.ui.countdown(''), 700);
         }
         if (this.countdownTime <= 0) this.state = 'playing';
@@ -325,6 +437,9 @@ export class Game {
         combo: { multiplier: sc.multiplier, pending: Math.round(sc.pending), chain: sc.chain, timer: sc.timer },
       });
     }
+    const live = this.state === 'playing' || this.state === 'finished' || this.state === 'countdown';
+    this.audio.update(dt, bike, { active: live, surface: this.surface() });
+
     // Resolution changes must happen before rendering, or a blank frame flashes.
     this.scaler.update(dt);
     this.renderer.render(this.scene, this.camera);
@@ -348,6 +463,7 @@ export class Game {
       this.finishTimer += dt;
       if (this.finishTimer > 2.2 && this.ui.el.results.classList.contains('hidden')) {
         this.ui.showResults(this.finalStats);
+        this.audio.setMusicMode('results');
       }
     }
 
@@ -373,7 +489,10 @@ export class Game {
   }
 
   handleEvent(e) {
-    if (e.type === 'land') {
+    if (e.type === 'takeoff') {
+      if (this.bike.speed > 8) this.audio.takeoff();
+    } else if (e.type === 'land') {
+      this.audio.land(e.impact, this.surface());
       this.chase.addShake(clamp(e.impact * 0.07, 0, 0.6));
       if (this.state === 'playing') {
         this.stats.maxAir = Math.max(this.stats.maxAir, e.airTime);
@@ -383,6 +502,7 @@ export class Game {
       const p = this.bike.pos;
       this.dust.emit(p, this.tmp.set(0, 0.6, 0), Math.min(40, 8 + e.impact * 4), 1.4, 0.9, 1.4);
     } else if (e.type === 'crash') {
+      this.audio.crash();
       if (this.state === 'playing') this.wipeout(e.reason);
       this.chase.addShake(0.85);
       this.dust.emit(this.bike.pos, this.tmp.set(0, 1, 0), 45, 1.5, 1.1, 1.6);
