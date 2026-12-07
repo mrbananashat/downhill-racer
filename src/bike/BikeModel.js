@@ -358,12 +358,27 @@ export class BikeModel {
     this.toBody(this.grips[1], t.gripR);
     this.toBody(this.pedals[0], t.pedalL);
     this.toBody(this.pedals[1], t.pedalR);
+
+    // Trick poses: No Hander lifts the hands off the bars and out wide,
+    // Superman kicks both feet off the pedals and stretches the legs back.
+    const nh = bike.noHander;
+    const sm = bike.superman;
+    if (nh > 0.01) {
+      t.gripL.lerp(t.a.set(0.72, 1.48, 0.22), nh);
+      t.gripR.lerp(t.b.set(-0.72, 1.48, 0.22), nh);
+    }
+    if (sm > 0.01) {
+      t.pedalL.lerp(t.a.set(0.15, 1.12, -1.02), sm);
+      t.pedalR.lerp(t.b.set(-0.15, 1.2, -0.98), sm);
+    }
+
     this.rider.update({
       crouch: this.crouch,
       grips: [t.gripL, t.gripR],
       pedals: [t.pedalL, t.pedalR],
       lookPitch: 0.2 - bike.pitch * 0.6,
       shift: -bike.lean * 0.06,
+      stretch: sm,
     });
   }
 

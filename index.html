@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#0d1420" />
     <title>RIDGELINE</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='9' fill='%230d1420'/%3E%3Cpath d='M5 30 L15 14 L21 21 L27 10 L35 30' fill='none' stroke='%23ff5a1f' stroke-width='4' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E" />
   </head>
   <body>
     <div id="app">
@@ -18,9 +19,18 @@
             <div class="bar"><div class="fill" id="hud-progress"></div></div>
             <div class="hud-dist"><span id="hud-dist">0</span><small> / <span id="hud-total">0</span> m</small></div>
           </div>
-          <div class="hud-card hud-time">
-            <div class="hud-label">Time</div>
-            <div class="hud-value" id="hud-time">0:00.0</div>
+          <div class="hud-card hud-score">
+            <div class="hud-label">Score</div>
+            <div class="hud-value" id="hud-score">0</div>
+            <div class="hud-sub" id="hud-time">0:00.0</div>
+          </div>
+        </div>
+        <!-- Combo: pending points × multiplier, with the time left to keep it going -->
+        <div id="combo" class="combo idle">
+          <div class="combo-mult">×<span id="combo-mult">1</span></div>
+          <div class="combo-body">
+            <div class="combo-pts" id="combo-pts">0</div>
+            <div class="combo-bar"><div class="fill" id="combo-fill"></div></div>
           </div>
         </div>
         <div class="hud-speed">
@@ -59,7 +69,8 @@
           <div class="trail-card">
             <div class="trail-name">Trail 01 · <span id="menu-trail">Pine Hollow</span></div>
             <div class="trail-meta">Alpine Forest · <span id="menu-length">–</span> m · <span id="menu-jumps">–</span> kickers</div>
-            <div class="trail-best">Personal best: <span id="menu-best">—</span></div>
+            <div class="trail-best">Best score <span id="menu-best-score">—</span> · Best time <span id="menu-best-time">—</span></div>
+            <div class="trail-best">Coins <span id="menu-coins">0</span></div>
           </div>
           <div id="loading">
             <div class="bar"><div class="fill" id="loading-fill"></div></div>
@@ -73,6 +84,12 @@
             <div><kbd>Space</kbd> Bunny hop</div>
             <div><kbd>Shift</kbd> + steer Drift</div>
             <div><kbd>Esc</kbd> Pause · <kbd>R</kbd> Restart</div>
+            <div class="help-head">In the air</div>
+            <div><kbd>A</kbd><kbd>D</kbd> Spin · <kbd>W</kbd><kbd>S</kbd> Front / back flip</div>
+            <div><kbd>Shift</kbd> Superman · <kbd>Space</kbd> No Hander — let go before landing!</div>
+          </div>
+          <div class="touch-help">
+            In the air: ◀ ▶ spin · PEDAL / BRAKE flip · DRIFT Superman · JUMP No Hander. Chain tricks, drifts and near misses to build your combo — a crash ends the run.
           </div>
         </div>
       </div>
@@ -90,13 +107,16 @@
       <!-- Results -->
       <div id="results" class="overlay hidden">
         <div class="menu-panel compact">
-          <div class="results-kicker">Run complete</div>
-          <div class="results-time" id="res-time">0:00.0</div>
+          <div class="results-kicker" id="res-kicker">Run complete</div>
+          <div class="results-score" id="res-score">0</div>
           <div class="results-pb" id="res-pb"></div>
           <div class="results-grid">
+            <div class="wide"><span>Best trick</span><b id="res-trick">—</b></div>
+            <div><span>Distance</span><b id="res-dist">0 m</b></div>
+            <div><span>Time</span><b id="res-time">—</b></div>
             <div><span>Top speed</span><b id="res-speed">0 km/h</b></div>
-            <div><span>Longest air</span><b id="res-air">0.0 s</b></div>
-            <div><span>Crashes</span><b id="res-crashes">0</b></div>
+            <div><span>Max combo</span><b id="res-combo">×1</b></div>
+            <div><span>Coins earned</span><b id="res-coins">0</b></div>
             <div><span>Personal best</span><b id="res-best">—</b></div>
           </div>
           <button id="btn-again" class="btn primary">Ride again</button>

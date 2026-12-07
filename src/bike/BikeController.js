@@ -4,6 +4,14 @@ import { clamp, damp, lerp, wrapAngle } from '../utils/math.js';
 import { HALF_WHEELBASE } from './BikeModel.js';
 
 const G = CONFIG.bike.gravity;
+const TAU = Math.PI * 2;
+
+// In-air trick tuning.
+const SPIN_RATE = 4.6; // rad/s while holding A/D (a 360 takes ~1.4 s)
+const FLIP_RATE = 5.4; // rad/s while holding W/S (a flip takes ~1.2 s)
+const SPIN_ASSIST = 2.2; // how quickly a released spin settles to the nearest full turn
+const FLIP_ASSIST = 2.6; // same for flips
+const POSE_RATE = 9; // how fast the rider moves into/out of Superman & No Hander
 
 /**
  * Arcade bike physics.
@@ -47,6 +55,17 @@ export class BikeController {
     this.jumpBuffer = 0;
     this.trackIndex = i;
     this.lat = 0;
+    // Tricks.
+    this.flip = 0; // extra pitch rotation from flips (radians, unwrapped)
+    this.airPitch = 0; // pitch from the jump's arc, without the flip
+    this.spinStart = 0; // yaw at take-off, to measure spins
+    this.superman = 0; // 0..1 pose blend
+    this.noHander = 0; // 0..1 pose blend
+    this.trick = { supermanTime: 0, noHanderTime: 0 };
+    // Inputs held at take-off are ignored until released (W is usually held
+    // when you hit a kicker – it shouldn't start a front flip by itself).
+    // Each key is locked separately, so switching from W to S works at once.
+    this.lock = { steer: 0, pedal: false, brake: false, grab: false, hands: false };
     const g = this.sampleGround();
     this.pos.y = g.mid;
     this.pitch = g.pitch;
@@ -54,11 +73,6 @@ export class BikeController {
     this.prevWheel = [g.front, g.rear];
     this.prevWheelVy = [0, 0];
     Object.assign(this.suspension, { front: 0.04, rear: 0.04, vf: 0, vr: 0 });
-  }
-
-  /** Respawns on the trail a little behind where things went wrong. */
-  respawn() {
-    this.reset(Math.max(CONFIG.startIndex, this.trackIndex - 8), 6);
   }
 
   /** Ground heights under both wheels (using the bike's facing). */
@@ -121,13 +135,11 @@ export class BikeController {
       // --- Lean ------------------------------------------------------------
       const leanTarget = this.steer * clamp(this.speed / 9, 0, 1) * (this.drifting ? 0.75 : 0.55);
       this.lean = damp(this.lean, leanTarget, 7, dt);
+      this.superman = damp(this.superman, 0, POSE_RATE * 1.5, dt);
+      this.noHander = damp(this.noHander, 0, POSE_RATE * 1.5, dt);
     } else {
-      // In the air: A/D spins the bike (tricks come later), drag is tiny.
-      // Steering still held from before take-off doesn't spin: release and
-      // press again to start a spin.
       this.airTime += dt;
-      if (Math.abs(c.steer) < 0.1) this.airSteerLock = false;
-      if (!this.airSteerLock) this.yaw -= c.steer * 3.4 * dt;
+      this.updateTricks(dt, c);
       this.slip = wrapAngle(this.yaw - this.moveYaw);
       this.speed -= 0.0012 * this.speed * this.speed * dt;
       this.lean = damp(this.lean, 0, 3, dt);
@@ -175,8 +187,9 @@ export class BikeController {
 
     // --- Pitch -----------------------------------------------------------------
     if (this.airborne) {
-      // Nose follows the arc of the jump.
-      this.pitch = damp(this.pitch, -Math.atan2(this.vy, Math.max(this.speed, 1)) * 0.7, 2.5, dt);
+      // Nose follows the arc of the jump, plus any flip rotation.
+      this.airPitch = damp(this.airPitch, -Math.atan2(this.vy, Math.max(this.speed, 1)) * 0.7, 2.5, dt);
+      this.pitch = this.airPitch + this.flip;
     } else {
       this.pitch = damp(this.pitch, g.pitch, 18, dt);
     }
@@ -214,22 +227,70 @@ export class BikeController {
   takeOff(c) {
     this.airborne = true;
     this.airTime = 0;
-    this.airSteerLock = Math.abs(c.steer) > 0.1;
+    this.airPitch = this.pitch;
+    this.flip = 0;
+    this.spinStart = this.yaw;
+    this.trick.supermanTime = 0;
+    this.trick.noHanderTime = 0;
+    this.lock.steer = Math.abs(c.steer) > 0.1 ? Math.sign(c.steer) : 0;
+    this.lock.pedal = c.pedal;
+    this.lock.brake = c.brake;
+    this.lock.grab = c.drift;
+    this.lock.hands = c.jumpHeld;
+  }
+
+  /**
+   * In-air controls:
+   *   A / D      spin (360, 720…)
+   *   W / S      front flip / backflip
+   *   Shift      Superman (feet off the pedals, legs stretched back)
+   *   Space      No Hander (arms off the bars)
+   * Releasing a spin or flip lets it settle towards the nearest full turn,
+   * so a nearly-complete rotation can still be landed.
+   */
+  updateTricks(dt, c) {
+    const L = this.lock;
+    if (Math.sign(c.steer) !== L.steer) L.steer = 0;
+    if (!c.pedal) L.pedal = false;
+    if (!c.brake) L.brake = false;
+    if (!c.drift) L.grab = false;
+    if (!c.jumpHeld) L.hands = false;
+
+    // Spin around the vertical axis.
+    const spinIn = L.steer ? 0 : c.steer;
+    if (spinIn !== 0) this.yaw -= spinIn * SPIN_RATE * dt;
+    else this.yaw -= wrapAngle(this.yaw - this.moveYaw) * (1 - Math.exp(-SPIN_ASSIST * dt));
+
+    // Flip around the axles' axis (positive pitch = nose down).
+    const flipIn = (c.pedal && !L.pedal ? 1 : 0) - (c.brake && !L.brake ? 1 : 0);
+    if (flipIn !== 0) this.flip += flipIn * FLIP_RATE * dt;
+    else this.flip = damp(this.flip, Math.round(this.flip / TAU) * TAU, FLIP_ASSIST, dt);
+
+    // Body tricks: blend the pose in/out and time how long it is held.
+    this.superman = damp(this.superman, !L.grab && c.drift ? 1 : 0, POSE_RATE, dt);
+    this.noHander = damp(this.noHander, !L.hands && c.jumpHeld ? 1 : 0, POSE_RATE, dt);
+    if (this.superman > 0.7) this.trick.supermanTime += dt;
+    if (this.noHander > 0.7) this.trick.noHanderTime += dt;
   }
 
   land(g) {
     const impact = Math.max(0, -this.vy);
     const yawErr = Math.abs(wrapAngle(this.yaw - this.moveYaw));
-    const pitchErr = Math.abs(this.pitch - g.pitch);
+    const pitchErr = Math.abs(wrapAngle(this.pitch - g.pitch));
     const airTime = this.airTime;
+    const spin = this.yaw - this.spinStart;
+    const flip = this.flip;
     this.airborne = false;
+    // Drop whole turns so the ground-following pitch doesn't "unwind" a flip.
+    this.pitch = g.pitch + wrapAngle(this.pitch - g.pitch);
+    this.flip = 0;
 
-    if ((airTime > 0.25 && yawErr > 1.25) || pitchErr > 0.9) {
-      this.crash('Bad landing');
-      return;
-    }
+    if (this.superman > 0.45) return this.crash('Feet off the pedals!');
+    if (this.noHander > 0.45) return this.crash('No hands on the bars!');
+    if ((airTime > 0.25 && yawErr > 1.25) || pitchErr > 0.85) return this.crash('Bad landing');
+
     let quality = 'clean';
-    if (yawErr > 0.5) {
+    if (yawErr > 0.5 || pitchErr > 0.45) {
       quality = 'sketchy';
       this.speed *= 0.75;
     }
@@ -240,7 +301,16 @@ export class BikeController {
     this.suspension.vf += impact * 0.09;
     this.suspension.vr += impact * 0.11;
     this.landingCrouch = clamp(impact * 0.05, 0, 0.45);
-    this.events.push({ type: 'land', airTime, impact, quality });
+    this.events.push({
+      type: 'land',
+      airTime,
+      impact,
+      quality,
+      spin,
+      flip,
+      supermanTime: this.trick.supermanTime,
+      noHanderTime: this.trick.noHanderTime,
+    });
   }
 
   /** Spring-damper per wheel, excited by bumps under each tyre. */
@@ -267,6 +337,8 @@ export class BikeController {
     this.crashTime = 0;
     this.crashSide = this.lean >= 0 ? 1 : -1;
     this.airborne = false;
+    this.pitch = wrapAngle(this.pitch);
+    this.flip = 0;
     this.events.push({ type: 'crash', reason });
   }
 
@@ -281,6 +353,8 @@ export class BikeController {
     this.lean = damp(this.lean, this.crashSide * 1.45, 6, dt);
     this.yaw += this.crashSide * this.speed * 0.08 * dt;
     this.pitch = damp(this.pitch, g.pitch, 5, dt);
+    this.superman = damp(this.superman, 0, 6, dt);
+    this.noHander = damp(this.noHander, 0, 6, dt);
     this.pedalling = false;
   }
 }

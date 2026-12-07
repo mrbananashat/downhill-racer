@@ -159,15 +159,17 @@ export class Rider {
 
   /**
    * Poses the rider.
-   * @param {object} p  { crouch 0..1, lean -1..1, grips:[L,R], pedals:[L,R], lookPitch }
+   * @param {object} p  { crouch 0..1, shift, stretch 0..1, grips:[L,R], pedals:[L,R], lookPitch }
    */
   update(p) {
     const v = this.v;
     const c = p.crouch;
 
     // Hips hover over the bottom bracket; crouching drops and pushes them back.
-    v.hip.set(p.shift ?? 0, lerp(1.04, 0.8, c), lerp(-0.14, -0.27, c));
-    const spineAngle = lerp(0.72, 1.08, c); // forward lean from vertical
+    // `stretch` (Superman trick) lifts the hips and pushes them back.
+    const st = p.stretch ?? 0;
+    v.hip.set(p.shift ?? 0, lerp(1.04, 0.8, c) + st * 0.1, lerp(-0.14, -0.27, c) - st * 0.22);
+    const spineAngle = lerp(lerp(0.72, 1.08, c), 1.3, st); // forward lean from vertical
     v.spine.set(0, Math.cos(spineAngle), Math.sin(spineAngle));
     v.chest.copy(v.hip).addScaledVector(v.spine, TORSO);
 
@@ -204,7 +206,8 @@ export class Rider {
       const hip = s === 0 ? v.hipL : v.hipR;
       hip.copy(v.hip);
       hip.x += side * 0.1;
-      v.pole.set(side * 0.35, 0.1, 1);
+      // Knees point forward normally, downward when the legs kick back.
+      v.pole.set(side * 0.35, lerp(0.1, -1, st), lerp(1, 0, st));
       v.foot.copy(p.pedals[s]);
       v.foot.y += 0.06;
       solveIK(hip, v.foot, THIGH, SHIN, v.pole, v.joint, v.end);

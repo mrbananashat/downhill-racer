@@ -1,4 +1,7 @@
 import { formatTime } from '../utils/math.js';
+import { COMBO_WINDOW } from '../gameplay/Score.js';
+
+const fmt = (n) => Math.round(n).toLocaleString();
 
 const $ = (id) => document.getElementById(id);
 
@@ -19,6 +22,11 @@ export class UI {
       dist: $('hud-dist'),
       total: $('hud-total'),
       time: $('hud-time'),
+      score: $('hud-score'),
+      combo: $('combo'),
+      comboMult: $('combo-mult'),
+      comboPts: $('combo-pts'),
+      comboFill: $('combo-fill'),
       progress: $('hud-progress'),
       countdown: $('countdown'),
       toasts: $('toasts'),
@@ -49,7 +57,7 @@ export class UI {
     this.el.loadingLabel.textContent = label;
   }
 
-  ready({ trailName, length, jumps, best }) {
+  ready({ trailName, length, jumps }) {
     this.el.loading.classList.add('hidden');
     this.el.ride.disabled = false;
     $('menu-trail').textContent = trailName;
@@ -57,11 +65,13 @@ export class UI {
     $('menu-length').textContent = Math.round(length).toLocaleString();
     $('menu-jumps').textContent = jumps;
     this.el.total.textContent = Math.round(length).toLocaleString();
-    this.setBest(best);
   }
 
-  setBest(best) {
-    $('menu-best').textContent = best ? formatTime(best) : '—';
+  /** Personal bests and coin balance on the main menu. */
+  setRecords({ bestScore, bestTime, coins }) {
+    $('menu-best-score').textContent = bestScore != null ? fmt(bestScore) : '—';
+    $('menu-best-time').textContent = bestTime != null ? formatTime(bestTime) : '—';
+    $('menu-coins').textContent = fmt(coins);
   }
 
   /** Shows exactly one screen: 'menu', 'pause', 'results', or null for gameplay. */
@@ -72,7 +82,7 @@ export class UI {
     this.el.touch.classList.toggle('hidden', !(this.isTouch && name === null));
   }
 
-  updateHUD({ speed, distance, total, time }) {
+  updateHUD({ speed, distance, total, time, score, combo }) {
     const kmh = Math.round(speed * 3.6);
     if (kmh !== this.last.kmh) this.el.speed.textContent = this.last.kmh = kmh;
     const d = Math.round(distance);
@@ -82,6 +92,38 @@ export class UI {
     }
     const t = formatTime(time);
     if (t !== this.last.t) this.el.time.textContent = this.last.t = t;
+    if (score !== this.last.score) this.el.score.textContent = fmt((this.last.score = score));
+
+    // Combo meter: hidden when there is no combo running.
+    const active = combo.chain > 0;
+    if (active !== this.last.comboActive) this.el.combo.classList.toggle('idle', !(this.last.comboActive = active));
+    if (active) {
+      if (combo.multiplier !== this.last.mult) {
+        this.el.comboMult.textContent = this.last.mult = combo.multiplier;
+        this.bump(this.el.combo);
+      }
+      if (combo.pending !== this.last.pending) this.el.comboPts.textContent = fmt((this.last.pending = combo.pending));
+      this.el.comboFill.style.transform = `scaleX(${Math.max(0, combo.timer / COMBO_WINDOW).toFixed(3)})`;
+    } else {
+      this.last.mult = null;
+    }
+  }
+
+  bump(el) {
+    el.classList.remove('bump');
+    void el.offsetWidth; // restart the CSS animation
+    el.classList.add('bump');
+  }
+
+  /** Score notifications from the Score system. */
+  notify(n) {
+    if (n.type === 'action') {
+      this.toast(n.name, n.kind, `+${fmt(n.points)}${n.sub ? ` · ${n.sub}` : ''}`);
+    } else if (n.type === 'bank') {
+      this.toast(`+${fmt(n.total)}`, 'bank', `${n.chain}-move combo ×${n.multiplier}`, 1.0);
+    } else if (n.type === 'lost') {
+      this.toast('Combo lost', 'bad', `−${fmt(n.total)}`, 1.2);
+    }
   }
 
   countdown(text) {
@@ -112,13 +154,22 @@ export class UI {
     this.el.toasts.innerHTML = '';
   }
 
-  showResults({ time, topSpeed, maxAir, crashes, best, isBest }) {
-    $('res-time').textContent = formatTime(time);
-    $('res-speed').textContent = `${Math.round(topSpeed * 3.6)} km/h`;
-    $('res-air').textContent = `${maxAir.toFixed(1)} s`;
-    $('res-crashes').textContent = crashes;
-    $('res-best').textContent = best ? formatTime(best) : '—';
-    $('res-pb').textContent = isBest ? 'New personal best!' : '';
+  showResults(r) {
+    const kicker = $('res-kicker');
+    kicker.textContent = r.finished ? 'Run complete' : 'Wiped out';
+    kicker.classList.toggle('bad', !r.finished);
+    $('res-score').textContent = fmt(r.score);
+    $('res-trick').textContent = r.bestTrick ? `${r.bestTrick.name} · ${fmt(r.bestTrick.points)}` : '—';
+    $('res-dist').textContent = `${fmt(r.distance)} m`;
+    $('res-time').textContent = r.finished ? formatTime(r.time) : 'DNF';
+    $('res-speed').textContent = `${Math.round(r.topSpeed * 3.6)} km/h`;
+    $('res-combo').textContent = `×${r.maxMultiplier}`;
+    $('res-coins').textContent = `+${fmt(r.coins)}`;
+    $('res-best').textContent = r.bestScore != null ? fmt(r.bestScore) : '—';
+    const notes = [];
+    if (r.newBest) notes.push('New best score!');
+    if (r.newBestTime) notes.push('New best time!');
+    $('res-pb').textContent = notes.join(' · ');
     this.screen('results');
   }
 

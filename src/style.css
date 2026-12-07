@@ -136,15 +136,21 @@ kbd {
   background: rgba(255, 255, 255, 0.06);
 }
 body.touch .controls-help { display: none; }
+.help-head { margin-top: 6px; color: var(--ink); font-weight: 800; font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase; }
+.touch-help { display: none; font-size: 13px; color: var(--muted); line-height: 1.5; }
+body.touch .touch-help { display: block; }
 
 /* ---------- Results ---------- */
 .results-kicker { color: var(--accent); text-transform: uppercase; letter-spacing: 0.3em; font-size: 12px; font-weight: 800; }
-.results-time { font-size: 64px; font-weight: 900; font-style: italic; font-variant-numeric: tabular-nums; line-height: 1; }
+.results-score { font-size: 64px; font-weight: 900; font-style: italic; font-variant-numeric: tabular-nums; line-height: 1; }
 .results-pb { color: var(--accent-2); font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; font-size: 13px; min-height: 16px; }
 .results-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .results-grid div { background: rgba(255, 255, 255, 0.06); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
 .results-grid span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.12em; }
 .results-grid b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.results-grid .wide { grid-column: span 2; }
+.results-grid .wide b { color: var(--accent-2); font-style: italic; }
+.results-kicker.bad { color: #ff6b6b; }
 
 /* ---------- HUD ---------- */
 #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
@@ -170,7 +176,33 @@ body.touch .controls-help { display: none; }
 .hud-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.2em; color: var(--muted); font-weight: 700; }
 .hud-dist { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .hud-dist small { font-size: 13px; color: var(--muted); font-weight: 600; }
-.hud-time { text-align: right; margin-right: 52px; }
+.hud-score { text-align: right; margin-right: 52px; min-width: 120px; }
+.hud-sub { font-size: 13px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* Combo meter */
+.combo {
+  position: absolute;
+  top: calc(max(16px, env(safe-area-inset-top)) + 96px);
+  left: 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+.combo.idle { opacity: 0; transform: translateX(-12px); }
+.combo-mult {
+  font-size: 40px;
+  font-weight: 900;
+  font-style: italic;
+  color: var(--accent-2);
+  text-shadow: 0 4px 24px rgba(0, 0, 0, 0.55);
+  font-variant-numeric: tabular-nums;
+}
+.combo.bump .combo-mult { animation: bump 0.3s ease-out; }
+@keyframes bump { from { transform: scale(1.5); } to { transform: scale(1); } }
+.combo-pts { font-size: 20px; font-weight: 900; font-variant-numeric: tabular-nums; text-shadow: 0 3px 16px rgba(0, 0, 0, 0.55); }
+.combo-bar { width: 120px; height: 4px; margin-top: 5px; background: rgba(255, 255, 255, 0.18); border-radius: 4px; overflow: hidden; }
+.combo-bar .fill { height: 100%; width: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transform-origin: left; }
 .hud-value { font-size: 26px; font-weight: 900; font-style: italic; font-variant-numeric: tabular-nums; }
 
 .hud-pause {
@@ -197,7 +229,8 @@ body.touch .controls-help { display: none; }
 }
 .speed-value { font-size: 84px; font-weight: 900; font-style: italic; line-height: 0.9; font-variant-numeric: tabular-nums; letter-spacing: -0.03em; }
 .speed-unit { font-size: 13px; font-weight: 800; letter-spacing: 0.3em; color: var(--accent); text-transform: uppercase; }
-body.touch .hud-speed { right: 50%; transform: translateX(50%); bottom: auto; top: 90px; text-align: center; }
+/* On phones the bottom corners hold the touch buttons, so speed sits under the score. */
+body.touch .hud-speed { right: 20px; bottom: auto; top: calc(max(16px, env(safe-area-inset-top)) + 92px); }
 body.touch .speed-value { font-size: 48px; }
 
 #countdown {
@@ -239,6 +272,9 @@ body.touch .speed-value { font-size: 48px; }
 }
 .toast.big { font-size: 64px; color: var(--accent); }
 .toast.good { color: #ffe08a; }
+.toast.bank { font-size: 22px; color: var(--accent-2); }
+.toast.bad { font-size: 22px; color: #ff6b6b; }
+.toast { max-width: 92vw; text-align: center; }
 .toast small { display: block; font-size: 14px; letter-spacing: 0.2em; color: var(--ink); font-style: normal; }
 @keyframes toast-in { from { transform: scale(1.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 @keyframes toast-out { to { transform: translateY(-16px); opacity: 0; } }
@@ -271,4 +307,9 @@ body.touch .speed-value { font-size: 48px; }
   .overlay { align-items: flex-end; background: linear-gradient(0deg, rgba(6, 10, 18, 0.9) 0%, rgba(6, 10, 18, 0.5) 60%, rgba(6, 10, 18, 0.1) 100%); }
   .hud-progress { width: 46vw; }
   .hud-value { font-size: 20px; }
+  .hud-score { min-width: 0; }
+  .toast { font-size: 22px; }
+  .toast.big { font-size: 44px; }
+  .combo { top: calc(max(16px, env(safe-area-inset-top)) + 84px); }
+  .combo-mult { font-size: 32px; }
 }

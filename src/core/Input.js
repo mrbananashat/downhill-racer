@@ -84,7 +84,8 @@ export class Input {
       pedal: this.is('pedal'),
       brake: this.is('brake'),
       drift: this.is('drift'),
-      jump: this.pressed.has('jump'),
+      jump: this.pressed.has('jump'), // true only on the frame it is pressed
+      jumpHeld: this.is('jump'), // true while held (used for in-air tricks)
     };
     this.pressed.clear();
     return c;
