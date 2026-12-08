@@ -11,7 +11,11 @@ const SPIN_RATE = 4.6; // rad/s while holding A/D (a 360 takes ~1.4 s)
 const FLIP_RATE = 5.4; // rad/s while holding W/S (a flip takes ~1.2 s)
 const SPIN_ASSIST = 2.2; // how quickly a released spin settles to the nearest full turn
 const FLIP_ASSIST = 2.6; // same for flips
-const POSE_RATE = 9; // how fast the rider moves into/out of Superman & No Hander
+const POSE_RATE = 9; // how fast the rider moves into/out of Superman, No Hander & Can Can
+const WHIP_RATE = 8.4; // rad/s: the bike whips round the bars (a tailwhip takes ~0.75 s)
+const WHIP_ASSIST = 4;
+const BARREL_RATE = 5.2; // rad/s: 4x4 barrel rolls
+const BARREL_ASSIST = 2.4;
 
 /**
  * Arcade bike physics (also drives the dirt bikes and 4x4s: see setVehicle).
@@ -29,6 +33,7 @@ export class BikeController {
     this.pos = new THREE.Vector3();
     this.events = [];
     this.grip = 1; // season surface grip (winter snow < 1)
+    this.trailDrag = 1; // soft trail surfaces (the motocross track) slow you more
     // Bike + rider upgrade stats (see computeStats in gameplay/Catalog.js).
     this.setStats({ topSpeed: CONFIG.bike.maxSpeed, accel: 5.5, handling: 1, air: 1, landing: 1 });
     this.setVehicle(VEHICLE_TYPES.mtb);
@@ -78,11 +83,14 @@ export class BikeController {
     this.spinStart = 0; // yaw at take-off, to measure spins
     this.superman = 0; // 0..1 pose blend
     this.noHander = 0; // 0..1 pose blend
-    this.trick = { supermanTime: 0, noHanderTime: 0 };
+    this.canCan = 0; // 0..1 pose blend (one leg kicked over the bike)
+    this.whip = 0; // tailwhip: frame rotation round the steering axis (bikes)
+    this.barrel = 0; // barrel roll: rotation round the forward axis (4x4s)
+    this.trick = { supermanTime: 0, noHanderTime: 0, canCanTime: 0 };
     // Inputs held at take-off are ignored until released (W is usually held
     // when you hit a kicker – it shouldn't start a front flip by itself).
     // Each key is locked separately, so switching from W to S works at once.
-    this.lock = { steer: 0, pedal: false, brake: false, grab: false, hands: false };
+    this.lock = { steer: 0, pedal: false, brake: false, grab: false, hands: false, a: false, b: false };
     const g = this.sampleGround();
     this.pos.y = g.mid;
     this.pitch = g.pitch;
@@ -152,7 +160,7 @@ export class BikeController {
       if (this.braking) acc -= 8.5;
 
       const off = this.offTrack ? 1 : 0;
-      acc -= 0.3 + this.dragCoef * this.speed * this.speed + off * (1.4 + 0.012 * this.speed * this.speed);
+      acc -= 0.3 + this.dragCoef * this.trailDrag * this.speed * this.speed + off * (1.4 + 0.012 * this.speed * this.speed);
 
       this.drifting = c.drift && this.speed > 7 && Math.abs(c.steer) > 0.2;
       if (this.drifting) acc -= 2.2;
@@ -173,6 +181,7 @@ export class BikeController {
       this.lean = damp(this.lean, leanTarget, 7, dt);
       this.superman = damp(this.superman, 0, POSE_RATE * 1.5, dt);
       this.noHander = damp(this.noHander, 0, POSE_RATE * 1.5, dt);
+      this.canCan = damp(this.canCan, 0, POSE_RATE * 1.5, dt);
     } else {
       this.airTime += dt;
       this.updateTricks(dt, c);
@@ -208,7 +217,11 @@ export class BikeController {
       this.vy = (g.mid - this.prevGround) / dt;
     } else if (!this.airborne) {
       // Ground falls away: stick to it over small undulations, otherwise fly.
-      if (this.pos.y - g.mid < 0.1 + this.speed * 0.004) {
+      // On a jump, a sudden change of slope (the lip of a tabletop, the crest
+      // of a whoop) also launches you, even though the ground doesn't drop.
+      const groundVy = (g.mid - this.prevGround) / dt;
+      const popped = this.vy - groundVy > 1.5 && this.speed > 4 && this.world.jumps.heightAt(this.pos.x, this.pos.z) > 0.25;
+      if (!popped && this.pos.y - g.mid < 0.1 + this.speed * 0.004) {
         this.pos.y = g.mid;
         this.vy = (g.mid - this.prevGround) / dt;
       } else {
@@ -275,11 +288,16 @@ export class BikeController {
     this.spinStart = this.yaw;
     this.trick.supermanTime = 0;
     this.trick.noHanderTime = 0;
+    this.trick.canCanTime = 0;
+    this.whip = 0;
+    this.barrel = 0;
     this.lock.steer = Math.abs(c.steer) > 0.1 ? Math.sign(c.steer) : 0;
     this.lock.pedal = c.pedal;
     this.lock.brake = c.brake;
     this.lock.grab = c.drift;
     this.lock.hands = c.jumpHeld;
+    this.lock.a = c.trickA;
+    this.lock.b = c.trickB;
   }
 
   /**
@@ -288,6 +306,8 @@ export class BikeController {
    *   W / S      front flip / backflip
    *   Shift      Superman (feet off the pedals, legs stretched back)
    *   Space      No Hander (arms off the bars)
+   *   Q          Tailwhip (the bike whips round under you)  · 4x4: barrel roll left
+   *   E          Can Can (one leg kicked over the bike)    · 4x4: barrel roll right
    * Releasing a spin or flip lets it settle towards the nearest full turn,
    * so a nearly-complete rotation can still be landed.
    */
@@ -298,6 +318,10 @@ export class BikeController {
     if (!c.brake) L.brake = false;
     if (!c.drift) L.grab = false;
     if (!c.jumpHeld) L.hands = false;
+    if (!c.trickA) L.a = false;
+    if (!c.trickB) L.b = false;
+    const qIn = c.trickA && !L.a;
+    const eIn = c.trickB && !L.b;
 
     // Spin around the vertical axis.
     const spinIn = L.steer ? 0 : c.steer;
@@ -309,13 +333,26 @@ export class BikeController {
     if (flipIn !== 0) this.flip += flipIn * FLIP_RATE * this.stats.air * dt;
     else this.flip = damp(this.flip, Math.round(this.flip / TAU) * TAU, FLIP_ASSIST, dt);
 
+    if (!this.vehicle.bodyTricks) {
+      // 4x4: Q / E barrel-roll the whole truck round its length.
+      const rollIn = (qIn ? 1 : 0) - (eIn ? 1 : 0);
+      if (rollIn !== 0) this.barrel += rollIn * BARREL_RATE * this.stats.air * dt;
+      else this.barrel = damp(this.barrel, Math.round(this.barrel / TAU) * TAU, BARREL_ASSIST, dt);
+      return;
+    }
+
+    // Tailwhip: the frame swings round the steering axis while you hold the bars.
+    if (qIn) this.whip += WHIP_RATE * this.stats.air * dt;
+    else this.whip = damp(this.whip, Math.round(this.whip / TAU) * TAU, WHIP_ASSIST, dt);
+
     // Body tricks: blend the pose in/out and time how long it is held.
     // (Not possible from the driver's seat of a 4x4.)
-    if (!this.vehicle.bodyTricks) return;
     this.superman = damp(this.superman, !L.grab && c.drift ? 1 : 0, POSE_RATE, dt);
     this.noHander = damp(this.noHander, !L.hands && c.jumpHeld ? 1 : 0, POSE_RATE, dt);
+    this.canCan = damp(this.canCan, eIn ? 1 : 0, POSE_RATE, dt);
     if (this.superman > 0.7) this.trick.supermanTime += dt;
     if (this.noHander > 0.7) this.trick.noHanderTime += dt;
+    if (this.canCan > 0.7) this.trick.canCanTime += dt;
   }
 
   land(g) {
@@ -325,6 +362,8 @@ export class BikeController {
     const airTime = this.airTime;
     const spin = this.yaw - this.spinStart;
     const flip = this.flip;
+    const whip = this.whip;
+    const barrel = this.barrel;
     this.airborne = false;
     // Drop whole turns so the ground-following pitch doesn't "unwind" a flip.
     this.pitch = g.pitch + wrapAngle(this.pitch - g.pitch);
@@ -332,11 +371,18 @@ export class BikeController {
 
     if (this.superman > 0.45) return this.crash('Feet off the pedals!');
     if (this.noHander > 0.45) return this.crash('No hands on the bars!');
+    if (this.canCan > 0.45) return this.crash('Leg still over the bike!');
     const tol = this.stats.landing; // upgrades widen every landing window
+    const whipErr = Math.abs(wrapAngle(whip));
+    const rollErr = Math.abs(wrapAngle(barrel));
+    this.whip = 0;
+    if (whipErr > 0.9 * tol) return this.crash('Tailwhip not caught!');
+    if (rollErr > 0.8 * tol) return this.crash(rollErr > 2 ? 'Landed on the roof!' : 'Rolled it!');
     if ((airTime > 0.25 && yawErr > 1.25 * tol) || pitchErr > 0.85 * tol) return this.crash('Bad landing');
+    this.barrel = 0;
 
     let quality = 'clean';
-    if (yawErr > 0.5 * tol || pitchErr > 0.45 * tol) {
+    if (yawErr > 0.5 * tol || pitchErr > 0.45 * tol || whipErr > 0.4 * tol || rollErr > 0.35 * tol) {
       quality = 'sketchy';
       this.speed *= 0.75;
     }
@@ -354,8 +400,11 @@ export class BikeController {
       quality,
       spin,
       flip,
+      whip,
+      barrel,
       supermanTime: this.trick.supermanTime,
       noHanderTime: this.trick.noHanderTime,
+      canCanTime: this.trick.canCanTime,
     });
   }
 
@@ -385,6 +434,8 @@ export class BikeController {
     this.airborne = false;
     this.pitch = wrapAngle(this.pitch);
     this.flip = 0;
+    this.whip = 0;
+    this.barrel = wrapAngle(this.barrel); // a 4x4 crashing mid-roll may stay on its roof
     this.events.push({ type: 'crash', reason });
   }
 
@@ -401,6 +452,8 @@ export class BikeController {
     this.pitch = damp(this.pitch, g.pitch, 5, dt);
     this.superman = damp(this.superman, 0, 6, dt);
     this.noHander = damp(this.noHander, 0, 6, dt);
+    this.canCan = damp(this.canCan, 0, 6, dt);
+    this.barrel = damp(this.barrel, Math.abs(this.barrel) > Math.PI / 2 ? Math.sign(this.barrel) * Math.PI : 0, 4, dt);
     this.pedalling = false;
   }
 }

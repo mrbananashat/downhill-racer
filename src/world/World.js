@@ -72,7 +72,7 @@ export class World {
 
     onProgress(0.2, 'Surveying the trail');
     await nextFrame();
-    this.track = new Track({ rng, length: trail.length, halfWidth: trail.halfWidth, wander: trail.wander });
+    this.track = new Track({ rng, length: trail.length, halfWidth: trail.halfWidth, wander: trail.wander, berm: trail.berm });
     lake = this.lakeShape = lakeShape(this.track);
     this.track.computeProfile(this.natural);
 
@@ -115,6 +115,7 @@ export class World {
       material: jumpMat,
       gap: trail.jumpGap,
       scale: trail.jumpScale,
+      kind: trail.features,
       // Twistier trails accept kickers on gentler bends, or they'd get none.
       straightness: 0.012 * Math.max(1, trail.wander) ** 2,
     });
@@ -165,7 +166,7 @@ export class World {
     // Start and finish arches.
     this.startGateIndex = CONFIG.startIndex + 7;
     this.finishIndex = this.track.count - 40;
-    scene.add(buildGate({ track: this.track, terrain: this.terrain, i: this.startGateIndex, text: 'RIDGELINE', style: 'start' }));
+    scene.add(buildGate({ track: this.track, terrain: this.terrain, i: this.startGateIndex, text: trail.gate ?? 'RIDGELINE', style: 'start' }));
     scene.add(buildGate({ track: this.track, terrain: this.terrain, i: this.finishIndex, text: 'FINISH', style: 'finish' }));
 
     // Spectators at the kickers and the finish, and birds in the sky.

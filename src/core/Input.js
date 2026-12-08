@@ -10,9 +10,11 @@ const KEYMAP = {
   Space: 'jump',
   ShiftLeft: 'drift',
   ShiftRight: 'drift',
+  KeyQ: 'trickA',
+  KeyE: 'trickB',
 };
 
-const ACTIONS = ['left', 'right', 'pedal', 'brake', 'jump', 'drift'];
+const ACTIONS = ['left', 'right', 'pedal', 'brake', 'jump', 'drift', 'trickA', 'trickB'];
 
 /**
  * Keyboard + on-screen touch controls, merged into one set of actions.
@@ -90,6 +92,8 @@ export class Input {
       drift: this.is('drift'),
       jump: this.pressed.has('jump'), // true only on the frame it is pressed
       jumpHeld: this.is('jump'), // true while held (used for in-air tricks)
+      trickA: this.is('trickA'), // Q: tailwhip / 4x4 barrel roll left
+      trickB: this.is('trickB'), // E: can can / 4x4 barrel roll right
     };
     this.pressed.clear();
     return c;

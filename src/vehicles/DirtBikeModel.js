@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Rider } from '../bike/Rider.js';
 import { tube, plateTexture } from '../bike/BikeModel.js';
-import { paintMaterials, knobbyWheel, disposeModel, pod, box } from './parts.js';
+import { paintMaterials, knobbyWheel, disposeModel, pod, box, resetTailwhip, applyTailwhip } from './parts.js';
 import { clamp, damp, lerp } from '../utils/math.js';
 
 // Geometry (metres). Local axes: x = rider's left, y = up, z = forward.
@@ -188,6 +188,7 @@ export class DirtBikeModel {
 
     const cf = bike.suspension.front;
     const cr = bike.suspension.rear;
+    resetTailwhip(this);
     this.body.position.y = -(cf + cr) / 2;
     this.lowers.position.y = cf / Math.cos(RAKE);
     this.swing.rotation.x = Math.asin(clamp(cr / SWING_LEN, -0.6, 0.6));
@@ -227,7 +228,9 @@ export class DirtBikeModel {
       pl.lerp(this._a.set(0.15, 1.18, -1.1), sm);
       pr.lerp(this._a.set(-0.15, 1.26, -1.05), sm);
     }
+    if (bike.canCan > 0.01) pl.lerp(this._a.set(-0.58, 1.02, 0.36), bike.canCan); // leg over the tank
     this.rider.update({ crouch: this.crouch, grips: [gl, gr], pedals: [pl, pr], lookPitch: 0.2 - bike.pitch * 0.6, shift: -bike.lean * 0.06, stretch: sm });
+    applyTailwhip(this, bike.whip);
   }
 
   toBody(obj, out) {

@@ -124,10 +124,10 @@ export class Crowd {
     const per = (m) => Math.round(m / track.ds); // metres → stations
     // Every kicker: fans on both sides from the take-off to the landing.
     for (const j of jumps.list) {
-      const big = j.size.id === 'L' || j.size.id === 'XL';
+      const big = j.size.big;
       for (const side of [-1, 1]) {
         if (!big && rng() < 0.35) continue; // smaller kickers draw smaller crowds
-        line(j.i - per(4), j.i + per(big ? 26 : 16), side, big ? 2 : 1, 2.2);
+        line(j.i - per(4), j.i + per(j.len + (big ? 16 : 10)), side, big ? 2 : 1, 2.2 + (j.w > 6 ? 0.5 : 0));
         tapes.push(-1); // break the tape between lines
       }
     }

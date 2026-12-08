@@ -99,6 +99,10 @@ export class UI {
     $('menu-trail-no').textContent = String(index + 1).padStart(2, '0');
     $('menu-region').textContent = `${trail.region} · ${SURFACES[trail.surface]?.name ?? 'Loam'}`;
     $('menu-blurb').textContent = trail.blurb;
+    $('menu-jumps-label').textContent = trail.features === 'mx' ? 'jumps & whoops' : 'kickers';
+    $('menu-tag').textContent = trail.tag ?? '';
+    $('menu-note').classList.toggle('hidden', !trail.tag);
+    $('menu-ride').textContent = '';
     $('menu-length').textContent = '–';
     $('menu-jumps').textContent = '–';
   }
@@ -116,6 +120,25 @@ export class UI {
     $('menu-length').textContent = Math.round(length).toLocaleString();
     $('menu-jumps').textContent = jumps;
     this.el.total.textContent = Math.round(length).toLocaleString();
+  }
+
+  /**
+   * Under the trail badge: which bike you'll ride when the trail only allows
+   * some vehicles (your own, or a loaner if you haven't bought one).
+   */
+  setRide({ name, loaner, swapped }) {
+    let text = '';
+    if (loaner) text = `You'll ride a loaner ${name}. Buy a dirt bike in the Garage to ride your own.`;
+    else if (swapped) text = `You'll ride your ${name}.`;
+    $('menu-ride').textContent = text;
+    if (text) $('menu-note').classList.remove('hidden');
+  }
+
+  /** Touch trick buttons: tailwhip / can can on bikes, barrel rolls in a 4x4. */
+  setTrickButtons(type) {
+    const truck = type === 'truck';
+    $('touch-trick-a').textContent = truck ? 'ROLL ◀' : 'WHIP';
+    $('touch-trick-b').textContent = truck ? 'ROLL ▶' : 'CAN CAN';
   }
 
   /** Personal bests and coin balance on the main menu. */

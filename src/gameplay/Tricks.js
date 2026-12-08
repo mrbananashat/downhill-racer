@@ -7,6 +7,8 @@ const TAU = Math.PI * 2;
 const SPIN_POINTS = [0, 600, 1600, 3200];
 const BACKFLIP_POINTS = [0, 900, 2600, 5000];
 const FRONTFLIP_POINTS = [0, 1100, 3000, 5600];
+const WHIP_POINTS = [0, 1400, 3600, 6500];
+const BARREL_POINTS = [0, 1500, 4000, 7000];
 const MULTI = ['', '', 'Double ', 'Triple '];
 
 const pick = (table, n) => table[Math.min(n, table.length - 1)];
@@ -24,13 +26,19 @@ export function scoreLanding(e) {
   let points = 0;
 
   // Body tricks first, so names read "Superman Backflip 360".
-  if (e.supermanTime > 0.2) {
-    parts.push('Superman');
-    points += 300 + Math.round(e.supermanTime * 900);
-  }
-  if (e.noHanderTime > 0.2) {
-    parts.push('No Hander');
-    points += 250 + Math.round(e.noHanderTime * 700);
+  const superman = e.supermanTime > 0.2;
+  const noHander = e.noHanderTime > 0.2;
+  if (superman) points += 300 + Math.round(e.supermanTime * 900);
+  if (noHander) points += 250 + Math.round(e.noHanderTime * 700);
+  // Feet off AND hands off at once is a "Nothing" – worth a big bonus.
+  if (superman && noHander) {
+    parts.push('Nothing');
+    points += 800;
+  } else if (superman) parts.push('Superman');
+  else if (noHander) parts.push('No Hander');
+  if (e.canCanTime > 0.2) {
+    parts.push('Can Can');
+    points += 350 + Math.round(e.canCanTime * 850);
   }
 
   const flips = Math.round(Math.abs(e.flip) / TAU);
@@ -38,6 +46,20 @@ export function scoreLanding(e) {
     const back = e.flip < 0;
     parts.push(`${MULTI[Math.min(flips, 3)]}${back ? 'Backflip' : 'Frontflip'}`);
     points += pick(back ? BACKFLIP_POINTS : FRONTFLIP_POINTS, flips);
+  }
+
+  // 4x4 barrel rolls (either direction).
+  const rolls = Math.round(Math.abs(e.barrel ?? 0) / TAU);
+  if (rolls > 0) {
+    parts.push(`${MULTI[Math.min(rolls, 3)]}Barrel Roll`);
+    points += pick(BARREL_POINTS, rolls);
+  }
+
+  // Tailwhips: "Tailwhip", "Double Whip", "Triple Whip".
+  const whips = Math.round(Math.abs(e.whip ?? 0) / TAU);
+  if (whips > 0) {
+    parts.push(whips === 1 ? 'Tailwhip' : `${MULTI[Math.min(whips, 3)]}Whip`);
+    points += pick(WHIP_POINTS, whips);
   }
 
   // Spins are counted in half turns, but you can only ride away from whole ones.

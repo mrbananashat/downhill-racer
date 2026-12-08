@@ -9,8 +9,9 @@ import { clamp, smoothstep, wrapAngle } from '../utils/math.js';
  * Coordinate convention: the trail runs downhill towards -Z.
  */
 export class Track {
-  constructor({ rng, length, halfWidth, wander: twist = 1 }) {
+  constructor({ rng, length, halfWidth, wander: twist = 1, berm = 1 }) {
     this.halfWidth = halfWidth;
+    this.berm = berm;
 
     // 1. Control points: a meandering line heading down the mountain.
     const spacing = 55;
@@ -109,8 +110,9 @@ export class Track {
     }
     this.height = h;
 
-    // Bermed corners: the outside of a bend is raised.
-    for (let i = 0; i < n; i++) this.bank[i] = clamp(this.curv[i] * 12, -0.22, 0.22);
+    // Bermed corners: the outside of a bend is raised (motocross tracks more).
+    const b = this.berm;
+    for (let i = 0; i < n; i++) this.bank[i] = clamp(this.curv[i] * 12 * b, -0.22 * b, 0.22 * b);
   }
 
   /** Trail surface height at a station `i`, `lat` metres right of centre. */

@@ -15,7 +15,7 @@ import { Score, FINISH_BONUS } from './gameplay/Score.js';
 import { scoreLanding } from './gameplay/Tricks.js';
 import { NearMiss } from './gameplay/NearMiss.js';
 import { Save } from './gameplay/Save.js';
-import { computeStats, outfitById, vehicleType, typeId } from './gameplay/Catalog.js';
+import { BIKES, computeStats, outfitById, vehicleType, typeId } from './gameplay/Catalog.js';
 import { Garage } from './ui/Garage.js';
 import { Settings } from './ui/Settings.js';
 import { clamp, wrapAngle } from './utils/math.js';
@@ -146,6 +146,7 @@ export class Game {
     }
     const surface = SURFACES[trail.surface] ?? SURFACES.dirt;
     this.bike.grip = season.grip * surface.grip; // snow and loose gravel both slide
+    this.bike.trailDrag = trail.drag ?? 1;
     this.dust.material.uniforms.uColor.value.set(season.snow > 0.5 ? '#eef2f7' : surface.dust);
     if (this.bikeModel) scene.add(this.bikeModel.root);
     this.applyLoadout();
@@ -162,6 +163,7 @@ export class Game {
       length: this.raceLength(),
       jumps: world.jumps.list.length,
     });
+    this.ui.setRide(this.rideBike());
     this.ui.setRecords(this.records());
     this.ui.setBusy(false);
     this.state = prevState === 'loading' ? 'menu' : prevState;
@@ -197,7 +199,7 @@ export class Game {
     const a = this.audio;
     if (n.type === 'action') {
       if (n.name === 'Near Miss' || n.name === 'Razor Close') a.nearMiss();
-      if (n.kind === 'good' || /flip|360|720|Superman|No Hander|Air/.test(n.name)) a.trick(n.points, n.kind === 'good');
+      if (n.kind === 'good' || /flip|360|720|Superman|No Hander|Nothing|Whip|Barrel|Can Can|Air/.test(n.name)) a.trick(n.points, n.kind === 'good');
       a.combo(n.multiplier);
     } else if (n.type === 'bank') a.bank();
     else if (n.type === 'lost') a.comboLost();
@@ -207,7 +209,7 @@ export class Game {
   surface() {
     if (this.season.snow > 0.5) return 'snow';
     if (this.bike.offTrack) return 'grass';
-    return this.trail.surface === 'dirt' ? 'dirt' : 'gravel';
+    return /gravel/.test(this.trail.surface) ? 'gravel' : 'dirt';
   }
 
   raceLength() {
@@ -257,13 +259,31 @@ export class Game {
     this.bikeModel.update(0, this.bike);
   }
 
+  /**
+   * The bike you actually ride. Some trails (the motocross track) only allow
+   * certain vehicles: then it's your best one of that kind, or a loaner.
+   */
+  rideBike() {
+    const d = this.save.data;
+    const allowed = this.trail?.vehicles;
+    if (!allowed || allowed.includes(typeId(d.bike))) return { id: d.bike };
+    const fits = BIKES.filter((b) => allowed.includes(b.type ?? 'mtb'));
+    const own = fits.filter((b) => d.ownedBikes.includes(b.id)).sort((a, b) => b.price - a.price)[0];
+    if (own) return { id: own.id, name: own.name, swapped: true };
+    const loan = [...fits].sort((a, b) => a.price - b.price)[0];
+    return { id: loan.id, name: loan.name, loaner: true };
+  }
+
   /** Equipped bike, paint, kit and upgrades → model and physics stats. */
   applyLoadout() {
     const d = this.save.data;
-    this.buildBikeModel(d.bike, d.outfit);
-    this.bike.setStats(computeStats(d.bike, d.upgrades));
-    this.bike.setVehicle(vehicleType(d.bike));
-    this.audio?.setVehicle(typeId(d.bike));
+    const ride = this.rideBike();
+    this.buildBikeModel(ride.id, d.outfit);
+    this.bike.setStats(computeStats(ride.id, d.upgrades));
+    this.bike.setVehicle(vehicleType(ride.id));
+    this.audio?.setVehicle(typeId(ride.id));
+    this.ui.setTrickButtons(typeId(ride.id));
+    this.ui.setRide(ride);
   }
 
   applySettings() {
@@ -496,7 +516,7 @@ export class Game {
       // After the finish line: coast to a stop, steering along the trail.
       const T = this.world.track;
       const want = T.yaw[Math.min(T.count - 1, bike.trackIndex + 6)];
-      controls = { steer: clamp(wrapAngle(bike.moveYaw - want) * 2, -1, 1), pedal: false, brake: true, drift: false, jump: false };
+      controls = { steer: clamp(wrapAngle(bike.moveYaw - want) * 2, -1, 1), pedal: false, brake: true, drift: false, jump: false, trickA: false, trickB: false };
       this.finishTimer += dt;
       if (this.finishTimer > 2.2 && this.ui.el.results.classList.contains('hidden')) {
         this.ui.showResults(this.finalStats);

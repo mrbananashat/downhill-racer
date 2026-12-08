@@ -53,6 +53,8 @@
           <button data-action="right" aria-label="Steer right">▶</button>
         </div>
         <div class="touch-right">
+          <button data-action="trickA" class="small trick" id="touch-trick-a">WHIP</button>
+          <button data-action="trickB" class="small trick" id="touch-trick-b">CAN CAN</button>
           <button data-action="drift" class="small">DRIFT</button>
           <button data-action="brake" class="small">BRAKE</button>
           <button data-action="pedal" class="small">PEDAL</button>
@@ -76,8 +78,9 @@
               <div class="trail-name">Trail <span id="menu-trail-no">01</span> · <span id="menu-trail">Pine Hollow</span></div>
               <button id="trail-next" class="trail-arrow" aria-label="Next trail" disabled>›</button>
             </div>
-            <div class="trail-meta"><span id="menu-region">Alpine Forest</span> · <span id="menu-length">–</span> m · <span id="menu-jumps">–</span> kickers</div>
+            <div class="trail-meta"><span id="menu-region">Alpine Forest</span> · <span id="menu-length">–</span> m · <span id="menu-jumps">–</span> <span id="menu-jumps-label">kickers</span></div>
             <div class="trail-blurb" id="menu-blurb"></div>
+            <div class="trail-note hidden" id="menu-note"><span class="trail-tag" id="menu-tag"></span> <span id="menu-ride"></span></div>
             <div class="trail-best">Best score <span id="menu-best-score">—</span> · Best time <span id="menu-best-time">—</span></div>
             <div class="trail-best">Coins <span id="menu-coins">0</span></div>
           </div>
@@ -105,10 +108,11 @@
             <div><kbd>Esc</kbd> Pause · <kbd>R</kbd> Restart · <kbd>C</kbd> Camera</div>
             <div class="help-head">In the air</div>
             <div><kbd>A</kbd><kbd>D</kbd> Spin · <kbd>W</kbd><kbd>S</kbd> Front / back flip</div>
-            <div><kbd>Shift</kbd> Superman · <kbd>Space</kbd> No Hander — let go before landing!</div>
+            <div><kbd>Shift</kbd> Superman · <kbd>Space</kbd> No Hander · both = Nothing</div>
+            <div><kbd>Q</kbd> Tailwhip · <kbd>E</kbd> Can Can (4x4: <kbd>Q</kbd><kbd>E</kbd> Barrel roll) — let go before landing!</div>
           </div>
           <div class="touch-help">
-            In the air: ◀ ▶ spin · PEDAL / BRAKE flip · DRIFT Superman · JUMP No Hander. Chain tricks, drifts and near misses to build your combo — a crash ends the run.
+            In the air: ◀ ▶ spin · PEDAL / BRAKE flip · DRIFT Superman · JUMP No Hander · WHIP Tailwhip · CAN CAN (4x4: ROLL buttons barrel roll). Chain tricks, drifts and near misses to build your combo — a crash ends the run.
           </div>
         </div>
       </div>

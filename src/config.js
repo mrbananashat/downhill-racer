@@ -22,8 +22,15 @@ export const CONFIG = {
  *   trees/rocks – density multipliers
  *   jumpGap     – [min, random extra] metres between kickers
  *   jumpScale   – kicker size
- *   surface     – trail surface: 'dirt', 'gravel' (grey alpine) or 'sandgravel'
+ *   surface     – trail surface: a key of SURFACES below
  *   lakeColor   – colour of the lake below the finish
+ * Optional:
+ *   berm        – how steeply corners are banked (1 = normal)
+ *   drag        – rolling drag multiplier (soft, prepped dirt keeps speeds sane)
+ *   features    – 'kickers' (default) or 'mx' (tabletops, doubles, triples, whoops)
+ *   vehicles    – vehicle types allowed (VEHICLE_TYPES keys); missing = any
+ *   gate        – text on the start arch
+ *   tag         – short badge shown in the menu
  */
 export const TRAILS = [
   {
@@ -80,6 +87,67 @@ export const TRAILS = [
     surface: 'sandgravel',
     lakeColor: '#2a5a58',
   },
+  {
+    id: 'redstone-canyon',
+    name: 'Redstone Canyon',
+    region: 'Red Rock Country',
+    blurb: 'Fast, open red-clay ridgeline through sandstone country. Boulders everywhere and long, floaty kickers.',
+    seed: 90917,
+    length: 1800,
+    halfWidth: 3.3,
+    grade: 0.2,
+    relief: 1.7,
+    wander: 0.9,
+    trees: 0.25,
+    rocks: 2.8,
+    jumpGap: [130, 70],
+    jumpScale: 1.1,
+    surface: 'redclay',
+    lakeColor: '#2f7a7c',
+  },
+  {
+    id: 'blackwood-steeps',
+    name: 'Blackwood Steeps',
+    region: 'Dark Forest',
+    blurb: 'The steepest, narrowest line on the mountain. Dense trees, dark loam, no room for error.',
+    seed: 31337,
+    length: 1350,
+    halfWidth: 2.6,
+    grade: 0.3,
+    relief: 1.15,
+    wander: 1.1,
+    trees: 1.7,
+    rocks: 1.4,
+    jumpGap: [120, 60],
+    jumpScale: 0.95,
+    surface: 'darkloam',
+    lakeColor: '#173f52',
+    tag: 'Expert',
+  },
+  {
+    id: 'thunder-valley-mx',
+    name: 'Thunder Valley MX',
+    region: 'Motocross Park',
+    blurb: 'A wide motocross circuit: tabletops, doubles, triples, whoops and big bermed turns.',
+    seed: 5150,
+    length: 1900,
+    halfWidth: 4.6,
+    grade: 0.055,
+    relief: 0.45,
+    wander: 0.85,
+    trees: 0.2,
+    rocks: 0.15,
+    jumpGap: [55, 30],
+    jumpScale: 1,
+    surface: 'mxdirt',
+    lakeColor: '#2a5a58',
+    berm: 1.9,
+    drag: 5,
+    features: 'mx',
+    vehicles: ['moto'],
+    gate: 'THUNDER MX',
+    tag: 'Dirt bikes only',
+  },
 ];
 
 /** Display names, grip and dust colour for each trail surface. */
@@ -87,6 +155,9 @@ export const SURFACES = {
   dirt: { name: 'Loam', grip: 1, dust: '#b49a78' },
   gravel: { name: 'Gravel', grip: 0.94, dust: '#a8a49c' },
   sandgravel: { name: 'Sandy gravel', grip: 0.95, dust: '#cdb48e' },
+  redclay: { name: 'Red clay', grip: 0.97, dust: '#c4795a' },
+  darkloam: { name: 'Dark loam', grip: 1.02, dust: '#7a6450' },
+  mxdirt: { name: 'Prepped dirt', grip: 1.04, dust: '#a07e5c' },
 };
 
 export const trailById = (id) => TRAILS.find((t) => t.id === id) ?? TRAILS[0];

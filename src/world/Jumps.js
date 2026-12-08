@@ -43,25 +43,119 @@ function sizeBag(rng) {
 /** Kicker profile: a smooth curved transition ending at the lip. */
 const profile = (u, height) => height * (1 - Math.cos((u * Math.PI) / 2));
 
+// --- Motocross features ------------------------------------------------------------
+// Each feature is one or more "pieces" laid end to end along the trail. A piece is a
+// height function f(a) (a = metres from the piece's start); walls close off a piece
+// where it ends abruptly (a kicker's lip, the face of a landing).
+
+const kickerPiece = (len, h) => ({ len, f: (a) => profile(a / len, h), wallEnd: true });
+/** Landing: a short flat deck, then a slope that is steepest at the top. */
+const landingPiece = (len, h, deck = 1.2) => ({
+  len: len + deck,
+  f: (a) => (a < deck ? h : h * (1 - Math.sin((Math.min(1, (a - deck) / len) * Math.PI) / 2))),
+  wallStart: true,
+});
+const gap = (len) => ({ len, gap: true });
+
 /**
- * Dirt kickers placed on straighter parts of the trail, in mixed sizes.
- * Physics uses heightAt(), which matches the generated mesh exactly.
+ * MX feature types. `big` draws bigger crowds; `gap` is extra room after it.
+ * `build(scale)` returns the feature's pieces.
+ */
+export const MX_FEATURES = [
+  {
+    id: 'table', name: 'Tabletop', sign: 'T', color: '#36c46b', weight: 3, gap: 10,
+    build: (k) => {
+      const h = 1.6 * k, up = 4.4 * h, top = 12, down = 10;
+      return [{
+        len: up + top + down,
+        f: (a) => (a < up ? profile(a / up, h) : a < up + top ? h : h * (1 - Math.sin((Math.min(1, (a - up - top) / down) * Math.PI) / 2))),
+      }];
+    },
+  },
+  {
+    // Clear it from about 60 km/h; the landing suits up to ~80 km/h.
+    id: 'double', name: 'Double', sign: '2X', color: '#2f86ff', weight: 3, gap: 20, big: true,
+    build: (k) => [kickerPiece(4.4 * 1.9 * k, 1.9 * k), gap(16 * k), landingPiece(15, 1.9 * k)],
+  },
+  {
+    // Needs about 70 km/h or you land on the hump.
+    id: 'triple', name: 'Triple', sign: '3X', color: '#e5243b', weight: 1.5, gap: 35, big: true,
+    build: (k) => [
+      kickerPiece(4.4 * 2.3 * k, 2.3 * k),
+      gap(9 * k),
+      { len: 6, f: (a) => 0.9 * Math.sin((a / 6) * Math.PI) }, // a hump in the middle
+      gap(9 * k),
+      landingPiece(17, 2.3 * k),
+    ],
+  },
+  {
+    id: 'whoops', name: 'Whoops', sign: 'W', color: '#ff8a1f', weight: 2, gap: 15,
+    build: () => {
+      const n = 7, w = 4.6, h = 0.42;
+      return [{ len: n * w, f: (a) => h * (0.5 - 0.5 * Math.cos((a / w) * Math.PI * 2)) }];
+    },
+  },
+];
+
+/** Highest point of a feature (sampled). */
+function peak(pieces) {
+  let h = 0;
+  for (const p of pieces) if (!p.gap) for (let k = 0; k <= 24; k++) h = Math.max(h, p.f((k / 24) * p.len));
+  return h;
+}
+
+/** Weighted shuffled bag of MX features (the first one is never a triple). */
+function featureBag(rng) {
+  let bag = [];
+  let first = true;
+  return () => {
+    if (!bag.length) {
+      for (const f of MX_FEATURES) for (let n = 0; n < Math.round(f.weight * 2); n++) bag.push(f);
+      for (let i = bag.length - 1; i > 0; i--) {
+        const k = Math.floor(rng() * (i + 1));
+        [bag[i], bag[k]] = [bag[k], bag[i]];
+      }
+    }
+    let idx = 0;
+    if (first) idx = Math.max(0, bag.findIndex((f) => f.id !== 'triple'));
+    first = false;
+    return bag.splice(idx, 1)[0];
+  };
+}
+
+/**
+ * Jump features placed on straighter parts of the trail:
+ *   kind 'kickers' – dirt kickers in mixed sizes (downhill trails)
+ *   kind 'mx'      – tabletops, doubles, triples and whoops (motocross)
+ * Physics uses heightAt(), which matches the generated meshes exactly.
  */
 export class Jumps {
-  constructor({ track, terrain, rng, material, gap = [150, 90], scale = 1, straightness = 0.012 }) {
+  constructor({ track, terrain, rng, material, gap = [150, 90], scale = 1, straightness = 0.012, kind = 'kickers' }) {
     this.halfWidth = track.halfWidth;
     this.list = [];
     this.group = new THREE.Group();
     this.group.name = 'jumps';
 
+    const mx = kind === 'mx';
     const nextSize = sizeBag(rng);
+    const nextFeature = featureBag(rng);
     let s = Math.min(150, gap[0] + 40);
+    let pick = mx ? nextFeature() : nextSize();
     while (s < track.length - 140) {
       const i = Math.round(s / track.ds);
+      // MX features: the whole thing must sit on a straight.
+      const pieces = mx ? pick.build(scale) : [kickerPiece(pick.length * Math.sqrt(scale), pick.height * scale)];
+      let at = 0;
+      for (const p of pieces) {
+        p.a0 = at;
+        at += p.len;
+      }
+      // MX: also keep the run-out straight, since big air carries you a long way.
+      const reach = Math.round((at + (mx ? 45 : 0)) / track.ds) + 20;
       let maxCurv = 0;
-      for (let k = i - 15; k < i + 35 && k < track.count; k++) maxCurv = Math.max(maxCurv, Math.abs(track.curv[k]));
+      for (let k = i - 15; k < i + reach && k < track.count; k++) maxCurv = Math.max(maxCurv, Math.abs(track.curv[k]));
       if (maxCurv < straightness) {
-        const size = nextSize();
+        const w = mx ? track.halfWidth * 2 + 1.2 : pick.width;
         this.list.push({
           i,
           x: track.px[i],
@@ -70,59 +164,71 @@ export class Jumps {
           dz: track.tz[i],
           rx: track.rightX(i),
           rz: track.rightZ(i),
-          size,
-          len: size.length * Math.sqrt(scale),
-          h: size.height * scale,
-          w: size.width,
+          // `size` is what the markers and crowd read: name, colour, sign text.
+          size: mx ? { id: pick.sign, name: pick.name, color: pick.color, big: !!pick.big } : { ...pick, big: pick.id === 'L' || pick.id === 'XL' },
+          pieces: pieces.filter((p) => !p.gap),
+          len: at,
+          lip: pieces[0].len, // where the flags go
+          h: peak(pieces),
+          w,
+          reach2: (at + w) ** 2,
         });
-        s += gap[0] + size.gap + rng() * gap[1];
+        s += at + gap[0] + pick.gap + rng() * gap[1];
+        pick = mx ? nextFeature() : nextSize();
       } else {
         s += 12;
       }
     }
 
     for (const j of this.list) {
-      this.group.add(this.buildMesh(j, terrain, material));
+      for (const p of j.pieces) this.group.add(this.buildMesh(j, p, terrain, material));
       this.group.add(this.buildMarkers(j, terrain));
     }
   }
 
-  /** Extra height the kickers add above the terrain at (x, z). */
+  /** Extra height the jumps add above the terrain at (x, z). */
   heightAt(x, z) {
     for (let n = 0; n < this.list.length; n++) {
       const j = this.list[n];
       const dx = x - j.x;
       const dz = z - j.z;
-      if (dx * dx + dz * dz > 130) continue;
+      if (dx * dx + dz * dz > j.reach2) continue;
       const along = dx * j.dx + dz * j.dz;
       const lat = dx * j.rx + dz * j.rz;
       if (along < 0 || along > j.len || Math.abs(lat) > j.w / 2) continue;
-      return profile(along / j.len, j.h) * smoothstep(j.w / 2, j.w / 2 - EDGE, Math.abs(lat));
+      for (const p of j.pieces) {
+        if (along >= p.a0 && along <= p.a0 + p.len) {
+          return p.f(along - p.a0) * smoothstep(j.w / 2, j.w / 2 - EDGE, Math.abs(lat));
+        }
+      }
+      return 0; // in a gap
     }
     return 0;
   }
 
-  buildMesh(j, terrain, material) {
-    const A = 22; // segments along
+  /** Mesh for one piece of a feature: the riding surface plus end walls. */
+  buildMesh(j, p, terrain, material) {
+    const A = Math.max(22, Math.ceil(p.len * 2.2)); // segments along
     const W = 12; // segments across
     const pos = [];
     const uv = [];
     const index = [];
-    const point = (along, lat, top) => {
+    const point = (a, lat, top) => {
+      const along = p.a0 + a;
       const x = j.x + j.dx * along + j.rx * lat;
       const z = j.z + j.dz * along + j.rz * lat;
       const g = terrain.heightAt(x, z);
-      const y = top ? g + profile(along / j.len, j.h) * smoothstep(j.w / 2, j.w / 2 - EDGE, Math.abs(lat)) + 0.01 : g - 0.3;
+      const y = top ? g + p.f(a) * smoothstep(j.w / 2, j.w / 2 - EDGE, Math.abs(lat)) + 0.01 : g - 0.3;
       return [x, y, z];
     };
 
     // Top surface.
     for (let a = 0; a <= A; a++) {
       for (let w = 0; w <= W; w++) {
-        const along = (a / A) * j.len;
+        const along = (a / A) * p.len;
         const lat = -j.w / 2 + (w / W) * j.w;
         pos.push(...point(along, lat, true));
-        uv.push(w / W, along / 3);
+        uv.push((w / W) * (j.w / 4), along / 3);
       }
     }
     for (let a = 0; a < A; a++) {
@@ -135,22 +241,28 @@ export class Jumps {
       }
     }
 
-    // Back wall at the lip (faces down the trail).
-    const base = pos.length / 3;
-    for (let w = 0; w <= W; w++) {
-      const lat = -j.w / 2 + (w / W) * j.w;
-      pos.push(...point(j.len, lat, true));
-      uv.push(w / W, 0);
-      pos.push(...point(j.len, lat, false));
-      uv.push(w / W, 0.5);
-    }
-    for (let w = 0; w < W; w++) {
-      const t0 = base + w * 2;
-      const b0 = t0 + 1;
-      const t1 = t0 + 2;
-      const b1 = t0 + 3;
-      index.push(t0, t1, b0, t1, b1, b0);
-    }
+    // Walls where the piece ends abruptly: the lip (faces down the trail)
+    // and the face of a landing (faces up the trail).
+    const wall = (a, facingDown) => {
+      const base = pos.length / 3;
+      for (let w = 0; w <= W; w++) {
+        const lat = -j.w / 2 + (w / W) * j.w;
+        pos.push(...point(a, lat, true));
+        uv.push(w / W, 0);
+        pos.push(...point(a, lat, false));
+        uv.push(w / W, 0.5);
+      }
+      for (let w = 0; w < W; w++) {
+        const t0 = base + w * 2;
+        const b0 = t0 + 1;
+        const t1 = t0 + 2;
+        const b1 = t0 + 3;
+        if (facingDown) index.push(t0, t1, b0, t1, b1, b0);
+        else index.push(t0, b0, t1, t1, b0, b1);
+      }
+    };
+    if (p.wallEnd) wall(p.len, true);
+    if (p.wallStart) wall(0, false);
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -175,7 +287,7 @@ export class Jumps {
     const yaw = Math.atan2(j.dx, j.dz);
     // Flags at the lip.
     for (const side of [-1, 1]) {
-      const p = at(j.len - 0.3, side * (j.w / 2 + 0.6));
+      const p = at(j.lip - 0.3, side * (j.w / 2 + 0.6));
       const pole = new THREE.Mesh(POLE, mats.pole);
       pole.position.copy(p).add(new THREE.Vector3(0, 1.1, 0));
       const flag = new THREE.Mesh(FLAG, mats.flag);
@@ -220,7 +332,7 @@ function markerMaterials(size) {
   g.fillStyle = '#fff';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.font = 'italic 900 40px system-ui, sans-serif';
+  g.font = `italic 900 ${size.id.length > 2 ? 26 : 40}px system-ui, sans-serif`;
   g.fillText(size.id, 64, 40);
   g.font = '800 13px system-ui, sans-serif';
   g.fillText(size.name.toUpperCase(), 64, 70);

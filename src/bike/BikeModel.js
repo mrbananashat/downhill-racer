@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { resetTailwhip, applyTailwhip } from '../vehicles/parts.js';
 import { Rider } from './Rider.js';
 import { clamp, damp, lerp } from '../utils/math.js';
 
@@ -317,6 +318,7 @@ export class BikeModel {
     // Suspension: wheels move up by their compression, the body dips by the average.
     const cf = bike.suspension.front;
     const cr = bike.suspension.rear;
+    resetTailwhip(this);
     this.body.position.y = -(cf + cr) / 2;
     this.lowers.position.y = cf;
     this.swing.rotation.x = Math.asin(clamp(cr / SWING_LEN, -0.5, 0.5));
@@ -380,6 +382,8 @@ export class BikeModel {
       t.pedalL.lerp(t.a.set(0.15, 1.12, -1.02), sm);
       t.pedalR.lerp(t.b.set(-0.15, 1.2, -0.98), sm);
     }
+    // Can Can: the left leg swings over the top tube to the right side.
+    if (bike.canCan > 0.01) t.pedalL.lerp(t.a.set(-0.55, 0.95, 0.38), bike.canCan);
 
     this.rider.update({
       crouch: this.crouch,
@@ -389,6 +393,7 @@ export class BikeModel {
       shift: -bike.lean * 0.06,
       stretch: sm,
     });
+    applyTailwhip(this, bike.whip);
   }
 
   /** Frees GPU memory when the model is replaced (e.g. in the garage). */

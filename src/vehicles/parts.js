@@ -98,6 +98,44 @@ export function knobbyWheel({ radius, tyre, width = 1, spokes = 36, disc = true,
   return spin;
 }
 
+const _q = new THREE.Quaternion();
+const _axis = new THREE.Vector3();
+const _p = new THREE.Vector3();
+
+/**
+ * Tailwhip: swings the bike's sprung body round its steering axis while the
+ * rider and the bars stay where they are (both are counter-rotated).
+ * Call resetTailwhip() before posing the bike each frame, and applyTailwhip()
+ * at the end. Needs model.body, model.steer (inside a steer pivot on the body)
+ * and model.rider.
+ */
+export function resetTailwhip(model) {
+  const r = model.rider.group;
+  model._riderRest ??= r.position.clone();
+  model.body.quaternion.identity();
+  model.body.position.x = model.body.position.z = 0;
+  r.position.copy(model._riderRest);
+  r.quaternion.identity();
+}
+
+export function applyTailwhip(model, angle) {
+  if (Math.abs(angle) < 1e-4) return;
+  const pivot = model.steer.parent;
+  const body = model.body;
+  _axis.set(0, 1, 0).applyQuaternion(pivot.quaternion);
+  _q.setFromAxisAngle(_axis, angle);
+  body.quaternion.copy(_q);
+  _p.copy(pivot.position).applyQuaternion(_q);
+  body.position.x += pivot.position.x - _p.x;
+  body.position.y += pivot.position.y - _p.y;
+  body.position.z += pivot.position.z - _p.z;
+  model.steer.rotation.y -= angle; // the bars stay pointing ahead
+  _q.invert(); // the rider stays put too
+  const r = model.rider.group;
+  r.position.sub(pivot.position).applyQuaternion(_q).add(pivot.position);
+  r.quaternion.copy(_q);
+}
+
 /** Frees GPU memory used by a model's meshes, materials and textures. */
 export function disposeModel(root) {
   const seen = new Set();

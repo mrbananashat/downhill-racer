@@ -127,6 +127,30 @@ const SURFACES = {
     size: [1.0, 3.2],
     stones: [[206, 186, 152], [168, 140, 108], [150, 132, 118], [214, 204, 186], [176, 120, 84]],
   },
+  redclay: {
+    // Baked desert clay with sandstone chips.
+    dark: [128, 62, 40],
+    light: [198, 118, 80],
+    pebbles: 900,
+    size: [1.2, 4.2],
+    stones: [[190, 120, 90], [214, 160, 120], [150, 84, 60], [226, 196, 160]],
+  },
+  darkloam: {
+    // Wet, dark forest loam with roots and few stones.
+    dark: [44, 32, 24],
+    light: [104, 78, 56],
+    pebbles: 260,
+    size: [1.3, 4],
+    stones: [[96, 90, 82], [120, 100, 80]],
+  },
+  mxdirt: {
+    // Groomed motocross dirt: smooth, rich brown, almost no stones.
+    dark: [92, 64, 42],
+    light: [160, 122, 86],
+    pebbles: 140,
+    size: [1, 3],
+    stones: [[140, 120, 100]],
+  },
 };
 
 function paintDirtBase(rng, size, look) {

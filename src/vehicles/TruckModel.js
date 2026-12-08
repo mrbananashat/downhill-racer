@@ -167,6 +167,7 @@ export class TruckModel {
     this.wheelAngle = 0;
     this.steerVis = 0;
     this._a = V(0, 0, 0);
+    this._e = new THREE.Euler();
     this._g = [V(0, 0, 0), V(0, 0, 0)];
     this.root.traverse((o) => {
       if (o.isMesh && o.material !== m.glass) o.castShadow = true;
@@ -177,7 +178,15 @@ export class TruckModel {
     this.root.position.copy(bike.pos);
     // The chassis follows the ground; body roll is added on the sprung body.
     // When crashed the whole truck rolls over.
-    this.root.rotation.set(bike.pitch, bike.yaw, bike.roll + (bike.crashed ? bike.lean : 0));
+    const barrel = bike.barrel ?? 0;
+    this.root.rotation.set(bike.pitch, bike.yaw, bike.roll + barrel + (bike.crashed ? bike.lean : 0));
+    if (barrel) {
+      // Barrel rolls turn round the middle of the truck, not its wheels.
+      const c = 0.9;
+      this._a.set(c * Math.sin(barrel), c * (1 - Math.cos(barrel)), 0);
+      this._e.set(bike.pitch, bike.yaw, 0, 'YXZ');
+      this.root.position.add(this._a.applyEuler(this._e));
+    }
     const cf = bike.suspension.front;
     const cr = bike.suspension.rear;
     this.body.position.y = -(cf + cr) / 2;
