@@ -20,7 +20,11 @@ import { Settings } from './ui/Settings.js';
 import { clamp, wrapAngle } from './utils/math.js';
 
 const PHYSICS_STEP = 1 / 120;
-const POINTS_PER_COIN = 100;
+// Coins (earned at the end of every run, even a crash – no pickups on the trail).
+const POINTS_PER_COIN = 25; // score → coins
+const METRES_PER_COIN = 10; // distance ridden → coins
+const FINISH_COINS = 150; // for reaching the finish line
+const BEST_COINS = 100; // for beating your best score on this trail
 const VOLUME = { off: 0, low: 0.3, med: 0.6, high: 1 };
 
 /**
@@ -354,13 +358,21 @@ export class Game {
     this.state = 'finished';
     this.finishTimer = 0;
     const score = this.score.total;
-    const coins = Math.floor(score / POINTS_PER_COIN);
-    this.save.addCoins(coins);
+    const prevBest = this.save.bestScore(this.trail.id);
     const rec = this.save.recordRun(this.trail.id, { score, time: this.stats.time, finished });
+    const earned = {
+      score: Math.floor(score / POINTS_PER_COIN),
+      distance: Math.floor(this.progress() / METRES_PER_COIN),
+      finish: finished ? FINISH_COINS : 0,
+      best: rec.newScore && prevBest != null && score > 0 ? BEST_COINS : 0,
+    };
+    const coins = earned.score + earned.distance + earned.finish + earned.best;
+    this.save.addCoins(coins);
     this.finalStats = {
       finished,
       score,
       coins,
+      earned,
       totalCoins: this.save.coins,
       distance: this.progress(),
       time: this.stats.time,

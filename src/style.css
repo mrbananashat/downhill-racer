@@ -150,6 +150,8 @@ body.touch .touch-help { display: block; }
 .results-grid b { font-size: 18px; font-variant-numeric: tabular-nums; }
 .results-grid .wide { grid-column: span 2; }
 .results-grid .wide b { color: var(--accent-2); font-style: italic; }
+.results-grid #res-coins { color: #ffd23a; }
+.results-grid small { font-size: 12px; color: var(--muted); }
 .results-kicker.bad { color: #ff6b6b; }
 
 /* ---------- HUD ---------- */

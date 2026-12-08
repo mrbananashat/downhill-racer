@@ -205,7 +205,17 @@ export class UI {
     $('res-time').textContent = r.finished ? formatTime(r.time) : 'DNF';
     $('res-speed').textContent = `${this.speedValue(r.topSpeed)} ${this.units === 'mph' ? 'mph' : 'km/h'}`;
     $('res-combo').textContent = `×${r.maxMultiplier}`;
+    $('res-air').textContent = `${(r.maxAir ?? 0).toFixed(1)} s`;
     $('res-coins').textContent = `+${fmt(r.coins)}`;
+    // Where the coins came from.
+    const e = r.earned ?? {};
+    const parts = [
+      e.score && `${fmt(e.score)} score`,
+      e.distance && `${fmt(e.distance)} distance`,
+      e.finish && `${fmt(e.finish)} finish`,
+      e.best && `${fmt(e.best)} new best`,
+    ].filter(Boolean);
+    $('res-coin-detail').textContent = parts.join(' · ');
     $('res-best').textContent = r.bestScore != null ? fmt(r.bestScore) : '—';
     const notes = [];
     if (r.newBest) notes.push('New best score!');

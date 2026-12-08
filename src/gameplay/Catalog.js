@@ -1,5 +1,5 @@
 // Everything you can buy, build or upgrade in the garage.
-// Prices are in coins (you earn 1 coin per 100 points).
+// Prices are in coins, earned at the end of every run (see endRun in Game.js).
 
 /**
  * Vehicle types. Each one changes how the physics, camera and sound behave.
