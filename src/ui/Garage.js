@@ -181,6 +181,7 @@ export class Garage {
     const L = {
       mtb: { frame: 'Frame', spring: 'Shock spring', stanchion: 'Fork legs', rim: 'Rims' },
       moto: { frame: 'Plastics', spring: 'Shock spring', stanchion: 'Fork tubes', rim: 'Rims' },
+      road: { frame: 'Fairing', spring: 'Accents', stanchion: 'Fork tubes', rim: 'Wheels' },
       truck: { frame: 'Body', spring: 'Coil springs', stanchion: 'Roll cage', rim: 'Wheels' },
     }[type];
     return `

@@ -1,6 +1,7 @@
 import { BikeModel } from '../bike/BikeModel.js';
 import { DirtBikeModel } from './DirtBikeModel.js';
 import { TruckModel } from './TruckModel.js';
+import { RoadBikeModel } from './RoadBikeModel.js';
 import { bikeById } from '../gameplay/Catalog.js';
 
 /**
@@ -12,6 +13,8 @@ export function createVehicleModel(bikeId, colors) {
   switch (item.type) {
     case 'moto':
       return new DirtBikeModel(colors);
+    case 'road':
+      return new RoadBikeModel(colors);
     case 'truck':
       return new TruckModel(colors, item.id === 'titan' ? 'trophy' : 'jeep');
     default:

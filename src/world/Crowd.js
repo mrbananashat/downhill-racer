@@ -70,7 +70,7 @@ export class Crowd {
    *   track, terrain, jumps, colliders (vegetation), waterLevel,
    *   startIndex, finishIndex, seed, winter
    */
-  constructor({ track, terrain, jumps, colliders, waterLevel, startIndex, finishIndex, seed, winter }) {
+  constructor({ track, terrain, jumps, colliders, waterLevel, startIndex, finishIndex, seed, winter, standBack = 0, extraLines = [] }) {
     const rng = mulberry32(seed + 11);
     // What ragdolls land on: the ground plus any jump under them.
     this.ground = (x, z) => terrain.heightAt(x, z) + jumps.heightAt(x, z);
@@ -105,8 +105,8 @@ export class Crowd {
      * @param rows   how many people deep
      * @param every  metres between people along the trail
      */
-    const line = (i0, i1, side, rows, every) => {
-      const edge = track.halfWidth + 1.6;
+    const line = (i0, i1, side, rows, every, back = standBack) => {
+      const edge = track.halfWidth + 1.6 + back;
       let added = 0;
       let cx = 0;
       let cz = 0;
@@ -153,6 +153,12 @@ export class Crowd {
       line(finishIndex - per(45), finishIndex + per(6), side, 3, 1.7);
       tapes.push(-1);
       line(startIndex - per(2), startIndex + per(14), side, 1, 2.6);
+      tapes.push(-1);
+    }
+
+    // Circuits: grandstand-style crowds at the best corners (behind the run-off).
+    for (const l of extraLines) {
+      line(l.i0, l.i1, l.side, l.rows, l.every, l.back);
       tapes.push(-1);
     }
 

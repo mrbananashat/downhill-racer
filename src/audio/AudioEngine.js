@@ -161,6 +161,7 @@ export class AudioEngine {
     this.vehicleKind = kind;
     this.engineDef = {
       moto: { idle: 32, redline: 150, gears: 5, bright: 1.0, level: 0.16 },
+      road: { idle: 48, redline: 290, gears: 6, bright: 1.35, level: 0.17 },
       truck: { idle: 24, redline: 95, gears: 4, bright: 0.6, level: 0.2 },
     }[kind] ?? null;
   }

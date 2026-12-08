@@ -9,10 +9,12 @@ import { clamp, lerp } from '../utils/math.js';
 export function createTextures(seed, size = 512, surface = 'dirt') {
   const rng = mulberry32(seed);
   const dirtBase = paintDirtBase(rng, size, SURFACES[surface] ?? SURFACES.dirt);
+  // Tarmac is only for the track itself; bare ground round it is sandy soil.
+  const groundBase = surface === 'asphalt' ? paintDirtBase(rng, size, SURFACES.sandgravel) : dirtBase;
   return {
     grass: paintGrass(rng, size),
     rock: paintRock(rng, size),
-    dirt: finish(cloneLayer(dirtBase), size, 3.5),
+    dirt: finish(cloneLayer(groundBase), size, 3.5),
     trail: finish(addRuts(cloneLayer(dirtBase), rng, size), size, 4.5),
     macro: paintMacro(rng, 256),
   };
@@ -142,6 +144,14 @@ const SURFACES = {
     pebbles: 260,
     size: [1.3, 4],
     stones: [[96, 90, 82], [120, 100, 80]],
+  },
+  asphalt: {
+    // Race-track tarmac: dark, fine, with tiny pale aggregate.
+    dark: [40, 41, 44],
+    light: [72, 73, 77],
+    pebbles: 9000,
+    size: [0.5, 1],
+    stones: [[120, 120, 122], [92, 92, 96], [150, 148, 144]],
   },
   mxdirt: {
     // Groomed motocross dirt: smooth, rich brown, almost no stones.

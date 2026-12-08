@@ -7,7 +7,7 @@ import { addSnow } from './materials.js';
  * tyre ruts and faded out at its edges (per-vertex alpha) so it blends into
  * the grass. Split into chunks for frustum culling.
  */
-export function buildTrailSurface({ track, terrain, textures, noise }) {
+export function buildTrailSurface({ track, terrain, textures, noise, clean = false }) {
   const group = new THREE.Group();
   group.name = 'trail-surface';
 
@@ -28,7 +28,7 @@ export function buildTrailSurface({ track, terrain, textures, noise }) {
 
   const hw = track.halfWidth;
   const outer = hw + 1.5;
-  const K = 14; // vertices across
+  const K = clean ? 30 : 14; // vertices across
   const chunk = 120; // stations per chunk
   const lift = 0.03;
 
@@ -44,8 +44,9 @@ export function buildTrailSurface({ track, terrain, textures, noise }) {
       const rx = track.rightX(i);
       const rz = track.rightZ(i);
       // Ragged, natural-looking edges.
-      const edgeL = hw + 0.35 + noise(i * 0.09, 3.1) * 0.55;
-      const edgeR = hw + 0.35 + noise(i * 0.09, 9.7) * 0.55;
+      // (Tarmac has a clean straight edge.)
+      const edgeL = clean ? hw + 0.25 : hw + 0.35 + noise(i * 0.09, 3.1) * 0.55;
+      const edgeR = clean ? hw + 0.25 : hw + 0.35 + noise(i * 0.09, 9.7) * 0.55;
       for (let k = 0; k <= K; k++) {
         const lat = -outer + (2 * outer * k) / K;
         const x = track.px[i] + rx * lat;
@@ -57,7 +58,7 @@ export function buildTrailSurface({ track, terrain, textures, noise }) {
         uv[v * 2] = k / K;
         uv[v * 2 + 1] = (i * track.ds) / 7;
         const edge = lat < 0 ? edgeL : edgeR;
-        const alpha = 1 - smoothstep(edge - 0.9, edge + 0.4, Math.abs(lat));
+        const alpha = clean ? 1 - smoothstep(edge - 0.1, edge + 0.1, Math.abs(lat)) : 1 - smoothstep(edge - 0.9, edge + 0.4, Math.abs(lat));
         col[v * 4] = 1; col[v * 4 + 1] = 1; col[v * 4 + 2] = 1; col[v * 4 + 3] = alpha;
       }
     }

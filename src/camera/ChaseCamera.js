@@ -320,15 +320,30 @@ export class ChaseCamera {
     return spot.set(pos.x - fx * 8, pos.y + 3, pos.z - fz * 8); // behind, from above
   }
 
-  /** Replay: camera stands at `spot` and follows the rider, zooming to keep them big. */
-  replayShot(dt, spot, bike, instant) {
+  /** Replay: camera stands at `spot` and watches `target`, zooming to keep it big. */
+  replayShot(dt, spot, target, instant) {
     this.camera.position.copy(spot);
-    const target = this._target.set(bike.pos.x, bike.pos.y + 0.8, bike.pos.z);
     if (instant) this.look.copy(target);
     else this.look.lerp(target, 1 - Math.exp(-8 * dt));
     this.camera.lookAt(this.look);
     const d = spot.distanceTo(target);
     this.setFov(clamp(THREE.MathUtils.radToDeg(2 * Math.atan(3.2 / Math.max(d, 1))), 14, 62), dt, instant, 5);
+  }
+
+  /**
+   * Replay "Rider" view: a camera that flies along with the rider, a few
+   * metres behind and to the side, wherever they go (even off the bike).
+   */
+  replayFollow(dt, target, yaw, instant) {
+    const want = this._target.set(target.x - Math.sin(yaw) * 4.2 + Math.cos(yaw) * 2.2, target.y + 1.6, target.z - Math.cos(yaw) * 4.2 - Math.sin(yaw) * 2.2);
+    want.y = Math.max(want.y, this.world.groundHeight(want.x, want.z) + 0.8);
+    if (instant) this.followPos = want.clone();
+    else this.followPos.lerp(want, 1 - Math.exp(-5 * dt));
+    this.camera.position.copy(this.followPos);
+    if (instant) this.look.copy(target);
+    else this.look.lerp(target, 1 - Math.exp(-10 * dt));
+    this.camera.lookAt(this.look);
+    this.setFov(55, dt, instant, 4);
   }
 
   /** Slow cinematic orbit used behind the main menu. */

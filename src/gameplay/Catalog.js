@@ -14,10 +14,15 @@
  *   bodyTricks    – Superman / No Hander possible (not from a driver's seat!)
  *   camera        – chase camera distance multiplier
  *   barCam        – where the bar / bonnet camera sits (model space: x left, y up, z forward)
+ * Optional:
+ *   brake         – braking deceleration (m/s², default 8.5)
+ *   maxLateral    – grip limit in corners (m/s²): faster means wider turns, so you
+ *                   must brake for corners (road racing). Missing = arcade turning.
  */
 export const VEHICLE_TYPES = {
   mtb: { name: 'Mountain bike', halfWheelbase: 0.63, lean: 0.55, engine: false, hitRadius: 0.35, hop: 4.6, clip: 0.55, travel: 0.19, bodyTricks: true, camera: 1, barCam: [0, 1.22, 0.5] },
   moto: { name: 'Dirt bike', halfWheelbase: 0.74, lean: 0.62, engine: true, hitRadius: 0.4, hop: 5.0, clip: 0.65, travel: 0.28, bodyTricks: true, camera: 1.12, barCam: [0, 1.3, 0.55] },
+  road: { name: 'MotoGP', halfWheelbase: 0.7, lean: 1.0, engine: true, hitRadius: 0.4, hop: 2.4, clip: 0.3, travel: 0.12, bodyTricks: false, camera: 1.15, barCam: [0, 1.0, 0.42], brake: 15, maxLateral: 24 },
   truck: { name: '4x4', halfWheelbase: 1.35, halfTrack: 0.86, lean: -0.07, engine: true, hitRadius: 0.95, hop: 4.2, clip: 0.85, travel: 0.3, bodyTricks: false, camera: 1.38, barCam: [0, 1.35, 1.75] },
 };
 
@@ -81,6 +86,16 @@ export const BIKES = [
     price: 6000,
     stats: { topSpeed: 43, accel: 11.5, handling: 1.0, air: 1.05 },
     paint: { frame: '#1f5bff', spring: '#ffd21a', rim: '#e8e8e4', stanchion: '#d7a246', finish: 'gloss', number: 45 },
+  },
+  // --- MotoGP: a prototype road racer. Ridiculously fast, built for tarmac.
+  {
+    id: 'apex',
+    type: 'road',
+    name: 'Apex RR MotoGP',
+    blurb: 'A 300 km/h prototype race bike with wings and slick tyres. Brake hard, lean harder.',
+    price: 9000,
+    stats: { topSpeed: 86, accel: 17, handling: 1.0, air: 0.7 },
+    paint: { frame: '#d4001a', spring: '#16181c', rim: '#16181c', stanchion: '#d7a246', finish: 'gloss', number: 8 },
   },
   // --- 4x4s: heavy and stable, slower to spin, but they shrug off rough landings.
   {

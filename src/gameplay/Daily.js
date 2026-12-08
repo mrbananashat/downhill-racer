@@ -49,7 +49,8 @@ export function todayKey(date = new Date()) {
 export function dailyChallenge(date = new Date()) {
   const key = todayKey(date);
   const rng = mulberry32(Number(key.replaceAll('-', '')) * 7 + 13);
-  const trail = TRAILS[Math.floor(rng() * TRAILS.length)];
+  const pool = TRAILS.filter((t) => !t.circuit); // trick goals need jumps
+  const trail = pool[Math.floor(rng() * pool.length)];
   const season = SEASONS[Math.floor(rng() * SEASONS.length)];
   const goal = GOALS[Math.floor(rng() * GOALS.length)](rng);
   return { key, trail, season, goal, mode: goal.mode ?? 'score' };

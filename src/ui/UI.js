@@ -90,6 +90,7 @@ export class UI {
     click('btn-achievements', h.achievements);
     click('btn-ach-back', h.achievementsBack);
     click('btn-replay-skip', h.replaySkip);
+    for (const b of document.querySelectorAll('#replay-view button')) b.addEventListener('click', () => h.replayView(b.dataset.view));
     // Replay buttons are created per run, so listen on their container.
     $('res-replays').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-clip]');
@@ -208,6 +209,11 @@ export class UI {
     $('ach-count').textContent = `${got} of ${ACHIEVEMENTS.length} unlocked`;
   }
 
+  /** Replay camera: following the bike or the rider. */
+  setReplayView(view) {
+    for (const b of document.querySelectorAll('#replay-view button')) b.classList.toggle('on', b.dataset.view === view);
+  }
+
   /** Replay overlay on/off. */
   replayBar(title) {
     $('replay-bar').classList.toggle('hidden', !title);
@@ -242,7 +248,7 @@ export class UI {
     $('menu-trail-no').textContent = String(index + 1).padStart(2, '0');
     $('menu-region').textContent = `${trail.region} · ${SURFACES[trail.surface]?.name ?? 'Loam'}`;
     $('menu-blurb').textContent = trail.blurb;
-    $('menu-jumps-label').textContent = trail.features === 'mx' ? 'jumps & whoops' : 'kickers';
+    $('menu-jumps-label').textContent = trail.circuit ? 'corners' : trail.features === 'mx' ? 'jumps & whoops' : 'kickers';
     $('menu-tag').textContent = trail.tag ?? '';
     $('menu-note').classList.toggle('hidden', !trail.tag);
     $('menu-ride').textContent = '';
@@ -271,7 +277,7 @@ export class UI {
    */
   setRide({ name, loaner, swapped }) {
     let text = '';
-    if (loaner) text = `You'll ride a loaner ${name}. Buy a dirt bike in the Garage to ride your own.`;
+    if (loaner) text = `You'll ride a loaner ${name}. Buy one in the Garage to ride your own.`;
     else if (swapped) text = `You'll ride your ${name}.`;
     $('menu-ride').textContent = text;
     if (text) $('menu-note').classList.remove('hidden');

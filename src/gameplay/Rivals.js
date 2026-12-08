@@ -163,12 +163,19 @@ export class Rivals {
     const tz = T.pz[i] + T.rightZ(i) * r.line;
     const want = Math.atan2(tx - b.pos.x, tz - b.pos.z);
     c.steer = clamp(wrapAngle(b.moveYaw - want) * 2.4, -1, 1);
-    // Corner speed: the tightest bend in the next ~15–55 m sets a safe speed.
-    let curv = 0;
-    for (let k = Math.round(15 / T.ds); k < Math.round(55 / T.ds); k += 3) curv = Math.max(curv, Math.abs(T.curv[Math.min(T.count - 1, b.trackIndex + k)]));
-    const safe = Math.sqrt((13 * b.grip) / Math.max(curv, 0.004));
-    c.pedal = b.speed < safe * 0.97;
-    c.brake = b.speed > safe * 1.1;
+    // Corner speed: every bend ahead sets a safe speed, and we must be able to
+    // brake down to it in the distance left. (Fast road bikes look far ahead.)
+    const lateral = (b.vehicle.maxLateral ?? 13) * 0.85 * b.grip;
+    const brake = (b.vehicle.brake ?? 8.5) * 0.7;
+    const range = Math.max(55, (b.speed * b.speed) / (2 * brake) + 25);
+    let allowed = Infinity;
+    for (let d = 12; d < range; d += 3) {
+      const k = Math.min(T.count - 1, b.trackIndex + Math.round(d / T.ds));
+      const safe = Math.sqrt(lateral / Math.max(Math.abs(T.curv[k]), 0.0008));
+      allowed = Math.min(allowed, Math.sqrt(safe * safe + 2 * brake * Math.max(0, d - 10)));
+    }
+    c.pedal = b.speed < allowed * 0.97;
+    c.brake = b.speed > allowed * 1.04;
     return c;
   }
 

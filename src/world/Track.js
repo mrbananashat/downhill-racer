@@ -9,23 +9,31 @@ import { clamp, smoothstep, wrapAngle } from '../utils/math.js';
  * Coordinate convention: the trail runs downhill towards -Z.
  */
 export class Track {
-  constructor({ rng, length, halfWidth, wander: twist = 1, berm = 1 }) {
+  /**
+   * Either generated (a meandering descent from rng/length/wander), or a
+   * fixed `circuit` from circuitControlPoints(): { points (y = elevation), lap, before }.
+   */
+  constructor({ rng, length, halfWidth, wander: twist = 1, berm = 1, circuit = null }) {
     this.halfWidth = halfWidth;
     this.berm = berm;
 
     // 1. Control points: a meandering line heading down the mountain.
-    const spacing = 55;
-    const count = Math.ceil(length / spacing) + 1;
-    const phaseA = rng() * 10;
-    const phaseB = rng() * 10;
-    const ctrl = [];
-    for (let k = 0; k < count; k++) {
-      const ease = smoothstep(1.5, 4.5, k); // keep the start straight
-      const wander =
-        Math.sin(k * 0.62 + phaseA) * 34 +
-        Math.sin(k * 0.27 + phaseB) * 46 +
-        (rng() - 0.5) * 20;
-      ctrl.push(new THREE.Vector3(wander * ease * twist, 0, -k * spacing));
+    let ctrl = [];
+    if (circuit) {
+      ctrl = circuit.points;
+    } else {
+      const spacing = 55;
+      const count = Math.ceil(length / spacing) + 1;
+      const phaseA = rng() * 10;
+      const phaseB = rng() * 10;
+      for (let k = 0; k < count; k++) {
+        const ease = smoothstep(1.5, 4.5, k); // keep the start straight
+        const wander =
+          Math.sin(k * 0.62 + phaseA) * 34 +
+          Math.sin(k * 0.27 + phaseB) * 46 +
+          (rng() - 0.5) * 20;
+        ctrl.push(new THREE.Vector3(wander * ease * twist, 0, -k * spacing));
+      }
     }
 
     // 2. Smooth curve through them, sampled at even ~1 m spacing.
@@ -52,6 +60,12 @@ export class Track {
       this.px[i] = pts[i].x;
       this.pz[i] = pts[i].z;
     }
+    if (circuit) {
+      // Elevation comes with the circuit; the start/finish line is `before` metres in.
+      this.circuitHeight = Float32Array.from(pts, (p) => p.y);
+      this.startLine = Math.round(circuit.before / this.ds);
+      this.lapEnd = this.startLine + Math.round(circuit.lap / this.ds);
+    }
     for (let i = 0; i < n; i++) {
       const a = Math.max(0, i - 1);
       const b = Math.min(n - 1, i + 1);
@@ -69,19 +83,23 @@ export class Track {
     }
     this.curv = smooth(rawCurv, 8);
 
-    // 3. Spatial bins along Z for fast "nearest station" lookups.
-    this.binSize = 8;
-    let zTop = -Infinity;
-    let zBottom = Infinity;
+    // 3. A 2D grid of bins for fast "nearest station" lookups (works for
+    //    trails running any direction, including circuits).
+    this.binSize = 16;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (let i = 0; i < n; i++) {
-      zTop = Math.max(zTop, this.pz[i]);
-      zBottom = Math.min(zBottom, this.pz[i]);
+      minX = Math.min(minX, this.px[i]); maxX = Math.max(maxX, this.px[i]);
+      minZ = Math.min(minZ, this.pz[i]); maxZ = Math.max(maxZ, this.pz[i]);
     }
-    this.zTop = zTop;
-    const binCount = Math.ceil((zTop - zBottom) / this.binSize) + 1;
-    this.bins = Array.from({ length: binCount }, () => []);
+    this.binX0 = minX;
+    this.binZ0 = minZ;
+    this.binNx = Math.ceil((maxX - minX) / this.binSize) + 1;
+    this.binNz = Math.ceil((maxZ - minZ) / this.binSize) + 1;
+    this.bins = Array.from({ length: this.binNx * this.binNz }, () => []);
     for (let i = 0; i < n; i++) {
-      this.bins[Math.floor((zTop - this.pz[i]) / this.binSize)].push(i);
+      const bx = Math.floor((this.px[i] - minX) / this.binSize);
+      const bz = Math.floor((this.pz[i] - minZ) / this.binSize);
+      this.bins[bz * this.binNx + bx].push(i);
     }
   }
 
@@ -92,6 +110,13 @@ export class Track {
   computeProfile(naturalHeight) {
     const n = this.count;
     const ds = this.ds;
+    if (this.circuitHeight) {
+      // Circuits: the surveyed hills, and only a gentle camber in the corners.
+      this.height = smooth(this.circuitHeight, 4);
+      const b = this.berm;
+      for (let i = 0; i < n; i++) this.bank[i] = clamp(this.curv[i] * 4 * b, -0.06 * b, 0.06 * b);
+      return;
+    }
     let h = new Float32Array(n);
     for (let i = 0; i < n; i++) h[i] = naturalHeight(this.px[i], this.pz[i]);
     h = smooth(smooth(h, 30), 30);
@@ -129,18 +154,23 @@ export class Track {
    * Fills `out` with { i, dist, lat } and returns true, or false if none.
    */
   nearest(x, z, radius, out) {
-    const b0 = Math.max(0, Math.floor((this.zTop - z - radius) / this.binSize));
-    const b1 = Math.min(this.bins.length - 1, Math.floor((this.zTop - z + radius) / this.binSize));
+    const S = this.binSize;
+    const bx0 = Math.max(0, Math.floor((x - radius - this.binX0) / S));
+    const bx1 = Math.min(this.binNx - 1, Math.floor((x + radius - this.binX0) / S));
+    const bz0 = Math.max(0, Math.floor((z - radius - this.binZ0) / S));
+    const bz1 = Math.min(this.binNz - 1, Math.floor((z + radius - this.binZ0) / S));
     let best = -1;
     let bestD2 = radius * radius;
-    for (let b = b0; b <= b1; b++) {
-      const bin = this.bins[b];
-      for (let k = 0; k < bin.length; k++) {
-        const i = bin[k];
-        const dx = x - this.px[i];
-        const dz = z - this.pz[i];
-        const d2 = dx * dx + dz * dz;
-        if (d2 < bestD2) { bestD2 = d2; best = i; }
+    for (let bz = bz0; bz <= bz1; bz++) {
+      for (let bx = bx0; bx <= bx1; bx++) {
+        const bin = this.bins[bz * this.binNx + bx];
+        for (let k = 0; k < bin.length; k++) {
+          const i = bin[k];
+          const dx = x - this.px[i];
+          const dz = z - this.pz[i];
+          const d2 = dx * dx + dz * dz;
+          if (d2 < bestD2) { bestD2 = d2; best = i; }
+        }
       }
     }
     if (best < 0) return false;

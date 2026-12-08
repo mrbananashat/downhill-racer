@@ -584,3 +584,8 @@ body.replaying #replay-bar::after { content: ''; position: fixed; inset: 0; poin
 .toast { width: max-content; line-height: 1.1; }
 .toast small { margin-top: 4px; }
 .toast > span { display: block; white-space: nowrap; }
+
+.replay-view { pointer-events: auto; display: flex; padding: 3px; gap: 3px; border-radius: 10px; background: rgba(10, 14, 22, 0.65); }
+.replay-view button { border: 0; border-radius: 7px; padding: 6px 12px; background: none; color: #fff; font: 800 12px var(--font); letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer; opacity: 0.7; }
+.replay-view button.on { background: var(--accent); opacity: 1; }
+@media (max-width: 640px) { #replay-bar { flex-wrap: wrap; gap: 6px; } .replay-title { width: 100%; text-align: center; order: -1; font-size: 15px; } }

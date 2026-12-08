@@ -126,6 +126,7 @@ export class Game {
       achievementsBack: () => this.closeAchievements(),
       replay: (id) => this.startReplay(id),
       replaySkip: () => this.endReplay(),
+      replayView: (v) => this.setReplayView(v),
       name: (n) => this.setName(n),
       online: () => this.openLobby(),
       host: () => this.hostRoom(),
@@ -217,7 +218,7 @@ export class Game {
       index: TRAILS.indexOf(trail),
       season,
       length: this.raceLength(),
-      jumps: world.jumps.list.length,
+      jumps: trail.circuit ? 15 : world.jumps.list.length,
     });
     this.ui.setRide(this.rideBike());
     this.ui.setRecords(this.records());
@@ -741,7 +742,7 @@ export class Game {
       const want = T.yaw[Math.min(T.count - 1, bike.trackIndex + 6)];
       controls = { steer: clamp(wrapAngle(bike.moveYaw - want) * 2, -1, 1), pedal: false, brake: true, drift: false, jump: false, trickA: false, trickB: false };
       this.finishTimer += dt;
-      if (this.finishTimer > 2.2 && this.ui.el.results.classList.contains('hidden')) {
+      if (this.finishTimer > 1.4 && this.ui.el.results.classList.contains('hidden')) {
         // Race order and replay clips are filled in when the results appear.
         if (this.opponents().length) this.finalStats.standings = this.standings();
         this.finalStats.online = this.runMode === 'online';
@@ -840,6 +841,8 @@ export class Game {
   emitDust(dt) {
     const bike = this.bike;
     if (bike.airborne || bike.offTrack || bike.speed < 4) return;
+    // Tarmac: no dust, just tyre smoke when you slide it.
+    if (this.trail.surface === 'asphalt' && !bike.drifting) return;
     let rate = bike.speed * 0.9;
     if (bike.braking) rate *= 2.5;
     if (bike.drifting) rate *= 4;
@@ -1143,12 +1146,16 @@ export class Game {
       models: [this.bikeModel, ...this.opponents().map((r) => r.model)],
       camera: this.chase.mode,
       instant: true,
+      view: this.replayViewPref ?? 'bike',
+      followYaw: 0,
     };
+    this.ui.setReplayView(this.replay.view);
     // A camera beside the trail where the moment happens.
     const key = clip.id === 'trick' ? (clip.slow[0] + clip.slow[1]) / 2 : clip.slow[0] + 0.5;
     this.recorder.sample(key, this.replay.proxies);
     const p = this.replay.proxies[0];
     this.replay.spot = this.chase.replaySpot(p.pos, p.moveYaw);
+    this.replay.followYaw = p.moveYaw;
     this.state = 'replay';
     this.world.crowd.replaying = true;
     this.falls.replaying = true;
@@ -1161,16 +1168,35 @@ export class Game {
   updateReplay(dt) {
     const R = this.replay;
     const [s0, s1] = R.clip.slow;
-    const rate = R.t > s0 && R.t < s1 ? 0.35 : 1; // slow motion for the key moment
+    const rate = R.t > s0 && R.t < s1 ? 0.4 : 1; // slow motion for the key moment
     const step = dt * rate;
     R.t += step;
     this.recorder.sample(R.t, R.proxies);
     R.proxies.forEach((p, k) => R.models[k]?.update(step, p));
     this.world.crowd.replayAt(R.t);
     this.falls.replayAt(R.t);
-    this.chase.replayShot(dt, R.spot, R.proxies[0], R.instant);
+    // Where's the rider? On the bike, or flying through the air after a crash.
+    const p = R.proxies[0];
+    const fall = this.falls.list.find((f) => f.bike === this.bike && f.ragdoll.group.visible);
+    const rider = fall ? fall.ragdoll.pos[2] : this.tmp2.set(p.pos.x, p.pos.y + 1.1, p.pos.z);
+    if (R.view === 'rider') {
+      this.chase.replayFollow(dt, rider, R.followYaw, R.instant);
+      if (!fall) R.followYaw = p.moveYaw; // keep the angle while they tumble
+    } else {
+      this.chase.replayShot(dt, R.spot, this.tmp.set(p.pos.x, p.pos.y + 0.8, p.pos.z), R.instant);
+    }
     R.instant = false;
     if (R.t >= R.clip.end) this.endReplay();
+  }
+
+  /** Replay camera: 'bike' (trackside) or 'rider' (flies along with you). */
+  setReplayView(view) {
+    this.replayViewPref = view;
+    if (!this.replay) return;
+    this.replay.view = view;
+    this.replay.instant = true;
+    this.replay.followYaw = this.replay.proxies[0].moveYaw;
+    this.ui.setReplayView(view);
   }
 
   /** Back to the results (or `quiet`: just tidy up, e.g. when restarting). */

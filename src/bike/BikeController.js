@@ -157,10 +157,12 @@ export class BikeController {
         acc += (c.pedal ? this.stats.accel : 3) * clamp(1 - this.speed / 15, 0, 1);
       }
       this.braking = c.brake && this.speed > 0.5;
-      if (this.braking) acc -= 8.5;
+      if (this.braking) acc -= this.vehicle.brake ?? 8.5;
 
       const off = this.offTrack ? 1 : 0;
-      acc -= 0.3 + this.dragCoef * this.trailDrag * this.speed * this.speed + off * (1.4 + 0.012 * this.speed * this.speed);
+      // Off the trail: grass and gravel slow you (capped, so a 300 km/h bike isn't stopped dead).
+      const offV = Math.min(this.speed, 35);
+      acc -= 0.3 + this.dragCoef * this.trailDrag * this.speed * this.speed + off * (1.4 + 0.012 * offV * offV);
 
       this.drifting = c.drift && this.speed > 7 && Math.abs(c.steer) > 0.2;
       if (this.drifting) acc -= 2.2;
@@ -169,7 +171,9 @@ export class BikeController {
 
       // --- Steering --------------------------------------------------------
       const grip = this.drifting ? 1.6 : 1;
-      const rate = lerp(2.3, 1.05, clamp(this.speed / 24, 0, 1)) * clamp(this.speed / 2.5, 0, 1) * grip * this.stats.handling * this.grip;
+      let rate = lerp(2.3, 1.05, clamp(this.speed / 24, 0, 1)) * clamp(this.speed / 2.5, 0, 1) * grip * this.stats.handling * this.grip;
+      // Road racers: the tyres can only hold so much, so the faster you go the wider you turn.
+      if (this.vehicle.maxLateral) rate = Math.min(rate, (this.vehicle.maxLateral * this.grip * this.stats.handling) / Math.max(this.speed, 1));
       this.moveYaw -= this.steer * rate * dt;
       // While drifting the rear steps out, so the bike faces into the turn.
       this.slip = damp(this.slip, this.drifting ? -this.steer * 0.5 * (2 - this.grip) : 0, this.drifting ? 5 : 8, dt);

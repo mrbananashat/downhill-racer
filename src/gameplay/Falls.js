@@ -25,7 +25,7 @@ export class Falls {
 
   /** Throws `bike`'s rider off (model = its vehicle model). */
   fall(bike, model) {
-    if (!bike.vehicle.bodyTricks || !model?.rider) return;
+    if (bike.vehicle.halfTrack || !model?.rider) return; // 4x4 drivers stay inside
     if (this.list.some((f) => f.bike === bike && f.end == null)) return;
     if (this.list.length >= MAX) this.list.shift().ragdoll.dispose();
     const c = model.colors ?? {};

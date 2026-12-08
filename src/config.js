@@ -33,6 +33,7 @@ export const CONFIG = {
  *   tag         – short badge shown in the menu
  *   broadleaf   – share of the forest that is oak/beech instead of spruce
  *   treeGap     – metres of clear ground between the trail edge and the trees
+ *   circuit     – a closed road circuit from Circuits.js (one lap, start = finish)
  */
 export const TRAILS = [
   {
@@ -171,6 +172,31 @@ export const TRAILS = [
     gate: 'THUNDER MX',
     tag: 'Dirt bikes only',
   },
+  {
+    id: 'portimao',
+    name: 'Algarve GP',
+    region: 'Portimão, Portugal',
+    blurb: 'A MotoGP circuit inspired by Portimão: a flat-out main straight, blind crests, hairpins and rollercoaster hills. One lap.',
+    seed: 46512,
+    circuit: 'portimao',
+    length: 4600,
+    halfWidth: 6.5,
+    grade: 0,
+    relief: 0.8,
+    wander: 1,
+    trees: 0.35,
+    rocks: 0.2,
+    jumpGap: [0, 0],
+    jumpScale: 1,
+    surface: 'asphalt',
+    lakeColor: '#2a6a80',
+    berm: 1,
+    features: 'none',
+    vehicles: ['road'],
+    gate: 'ALGARVE GP',
+    tag: 'MotoGP only',
+    treeGap: 32,
+  },
 ];
 
 /** Display names, grip and dust colour for each trail surface. */
@@ -181,6 +207,7 @@ export const SURFACES = {
   redclay: { name: 'Red clay', grip: 0.97, dust: '#c4795a' },
   darkloam: { name: 'Dark loam', grip: 1.02, dust: '#7a6450' },
   mxdirt: { name: 'Prepped dirt', grip: 1.04, dust: '#a07e5c' },
+  asphalt: { name: 'Asphalt', grip: 1.25, dust: '#9a9a9a' }, // "dust" = tyre smoke
 };
 
 export const trailById = (id) => TRAILS.find((t) => t.id === id) ?? TRAILS[0];

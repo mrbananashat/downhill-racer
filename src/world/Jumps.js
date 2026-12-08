@@ -141,7 +141,7 @@ export class Jumps {
     const nextFeature = featureBag(rng);
     let s = Math.min(150, gap[0] + 40);
     let pick = mx ? nextFeature() : nextSize();
-    while (s < track.length - 140) {
+    while (kind !== 'none' && s < track.length - 140) {
       const i = Math.round(s / track.ds);
       // MX features: the whole thing must sit on a straight.
       const pieces = mx ? pick.build(scale) : [kickerPiece(pick.length * Math.sqrt(scale), pick.height * scale)];

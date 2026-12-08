@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config.js';
 import { createNoise2D, mulberry32 } from '../utils/noise.js';
-import { nextFrame } from '../utils/math.js';
+import { nextFrame, smoothstep } from '../utils/math.js';
 import { Track } from './Track.js';
 import { Terrain, buildFarTerrain } from './Terrain.js';
 import { createTextures } from './Textures.js';
@@ -18,6 +18,8 @@ import { buildGate } from './Gates.js';
 import { Lake, lakeShape, lakeInfluence } from './Lake.js';
 import { Crowd } from './Crowd.js';
 import { Birds } from './Birds.js';
+import { CIRCUITS, circuitControlPoints } from './Circuits.js';
+import { buildKerbs } from './Kerbs.js';
 
 const NO_LAKE = { valley: 1, noise: 1, extra: 0 };
 
@@ -55,8 +57,11 @@ export class World {
     let lake = null; // set once the trail is known (the basin lies past its end)
 
     // The natural mountainside: a long descent, a valley, and layered noise.
+    // (Circuits: rolling hills shaped round the track instead – see below.)
+    let circuitGround = null;
     this.natural = (x, z) => {
       const L = lake ? lakeInfluence(lake, trail.grade, x, z) : NO_LAKE;
+      if (circuitGround) return circuitGround(x, z) * L.noise + L.extra * 0.5;
       const valley = (0.0016 * x * x) / (1 + Math.abs(x) / 120);
       return (
         trail.grade * z +
@@ -72,9 +77,11 @@ export class World {
 
     onProgress(0.2, 'Surveying the trail');
     await nextFrame();
-    this.track = new Track({ rng, length: trail.length, halfWidth: trail.halfWidth, wander: trail.wander, berm: trail.berm });
+    const circuit = trail.circuit ? circuitControlPoints(CIRCUITS[trail.circuit], CONFIG.startIndex + 7) : null;
+    this.track = new Track({ rng, length: trail.length, halfWidth: trail.halfWidth, wander: trail.wander, berm: trail.berm, circuit });
     lake = this.lakeShape = lakeShape(this.track);
     this.track.computeProfile(this.natural);
+    if (circuit) circuitGround = makeCircuitGround(this.track, noise, relief);
 
     onProgress(0.3, 'Sculpting the mountain');
     await nextFrame();
@@ -120,7 +127,8 @@ export class World {
       straightness: 0.012 * Math.min(1.2, Math.max(1, trail.wander) ** 2),
     });
     scene.add(this.jumps.group);
-    scene.add(buildTrailSurface({ track: this.track, terrain: this.terrain, textures: this.textures, noise }));
+    scene.add(buildTrailSurface({ track: this.track, terrain: this.terrain, textures: this.textures, noise, clean: !!circuit }));
+    if (circuit) scene.add(buildKerbs({ track: this.track, terrain: this.terrain, startLine: this.track.startLine }));
 
     onProgress(0.6, 'Planting the forest');
     await nextFrame();
@@ -154,7 +162,7 @@ export class World {
         center: new THREE.Vector3(this.track.px[mid], 0, this.track.pz[mid]),
         baseY: this.track.height[mid] - 40,
         ground: this.natural,
-        snowLine: season.mountainSnow,
+        snowLine: circuit ? 1e4 : season.mountainSnow, // no snowy alps in the Algarve
         forestColor: season.mountainForest,
       })
     );
@@ -164,10 +172,11 @@ export class World {
     this.weather = new Weather(scene, season.weather);
 
     // Start and finish arches.
-    this.startGateIndex = CONFIG.startIndex + 7;
-    this.finishIndex = this.track.count - 40;
+    // (A circuit has one gantry: the lap ends where it started.)
+    this.startGateIndex = circuit ? this.track.startLine : CONFIG.startIndex + 7;
+    this.finishIndex = circuit ? this.track.lapEnd : this.track.count - 40;
     scene.add(buildGate({ track: this.track, terrain: this.terrain, i: this.startGateIndex, text: trail.gate ?? 'RIDGELINE', style: 'start' }));
-    scene.add(buildGate({ track: this.track, terrain: this.terrain, i: this.finishIndex, text: 'FINISH', style: 'finish' }));
+    if (!circuit) scene.add(buildGate({ track: this.track, terrain: this.terrain, i: this.finishIndex, text: 'FINISH', style: 'finish' }));
 
     // Spectators at the kickers and the finish, and birds in the sky.
     this.crowd = new Crowd({
@@ -180,6 +189,7 @@ export class World {
       finishIndex: this.finishIndex,
       seed: trail.seed,
       winter: season.snow > 0.5,
+      ...(circuit ? circuitCrowds(this.track) : {}),
     });
     scene.add(this.crowd.group);
     this.birds = new Birds({ track: this.track, ground: this.natural, lake: this.lake, seed: trail.seed, winter: season.snow > 0.5 });
@@ -248,4 +258,77 @@ export class World {
     this.vegetation.dispose();
     this.scene.environment?.dispose();
   }
+}
+
+/**
+ * Circuits: the land round the track. Near the tarmac the ground follows
+ * the track's own hills (an average of nearby track heights); further out it
+ * rolls into bigger hills, so the circuit sits in a valley.
+ */
+function makeCircuitGround(track, noise, relief) {
+  const cell = 20;
+  const pad = 900;
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < track.count; i++) {
+    minX = Math.min(minX, track.px[i]); maxX = Math.max(maxX, track.px[i]);
+    minZ = Math.min(minZ, track.pz[i]); maxZ = Math.max(maxZ, track.pz[i]);
+  }
+  minX -= pad; minZ -= pad;
+  const nx = Math.ceil((maxX + pad - minX) / cell) + 1;
+  const nz = Math.ceil((maxZ + pad - minZ) / cell) + 1;
+  const base = new Float32Array(nx * nz);
+  const far = new Float32Array(nx * nz);
+  const step = Math.max(1, Math.round(6 / track.ds));
+  for (let j = 0; j < nz; j++) {
+    for (let i = 0; i < nx; i++) {
+      const x = minX + i * cell;
+      const z = minZ + j * cell;
+      let sw = 0, sh = 0, md = Infinity;
+      for (let k = 0; k < track.count; k += step) {
+        const d2 = (x - track.px[k]) ** 2 + (z - track.pz[k]) ** 2;
+        const w = 1 / (d2 + 400) ** 2;
+        sw += w;
+        sh += w * track.height[k];
+        if (d2 < md) md = d2;
+      }
+      base[j * nx + i] = sh / sw;
+      far[j * nx + i] = Math.sqrt(md);
+    }
+  }
+  const sample = (arr, x, z) => {
+    const fx = Math.min(nx - 1.001, Math.max(0, (x - minX) / cell));
+    const fz = Math.min(nz - 1.001, Math.max(0, (z - minZ) / cell));
+    const i = Math.floor(fx), j = Math.floor(fz);
+    const u = fx - i, v = fz - j;
+    const a = arr[j * nx + i], b = arr[j * nx + i + 1], c = arr[(j + 1) * nx + i], d = arr[(j + 1) * nx + i + 1];
+    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+  };
+  return (x, z) => {
+    const d = sample(far, x, z);
+    const near = smoothstep(15, 140, d);
+    const hills = smoothstep(120, 700, d) * (45 + noise(x / 520, z / 520) * 40);
+    return sample(base, x, z) + (noise(x / 180, z / 180) * 7 + noise(x / 60 + 5, z / 60) * 1.5) * relief * near + hills;
+  };
+}
+
+/** Circuits: fans packed along the pit straight and at the tightest corners. */
+function circuitCrowds(track) {
+  const per = (m) => Math.round(m / track.ds);
+  const lines = [];
+  // Find the tightest corners (local peaks of curvature), keep the best few.
+  const peaks = [];
+  for (let i = per(60); i < track.lapEnd - per(60); i++) {
+    const c = Math.abs(track.curv[i]);
+    if (c < 0.012) continue;
+    let peak = true;
+    for (let k = i - per(40); k <= i + per(40) && peak; k++) if (Math.abs(track.curv[k]) > c) peak = false;
+    if (peak) peaks.push({ i, c });
+  }
+  peaks.sort((a, b) => b.c - a.c);
+  for (const p of peaks.slice(0, 6)) {
+    const inside = track.curv[p.i] > 0 ? -1 : 1; // steering left (+curv) → inside is the left
+    lines.push({ i0: p.i - per(40), i1: p.i + per(40), side: -inside, rows: 3, every: 1.8, back: 26 });
+    lines.push({ i0: p.i - per(20), i1: p.i + per(20), side: inside, rows: 2, every: 2.2, back: 9 });
+  }
+  return { standBack: 6, extraLines: lines, startIndex: -1000 };
 }

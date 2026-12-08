@@ -33,7 +33,7 @@ export function paintMaterials(col) {
  * A knobbly off-road wheel spinning around the local x axis.
  * @param {object} o { radius, tyre (tube radius), width (x scale), spokes, disc, m }
  */
-export function knobbyWheel({ radius, tyre, width = 1, spokes = 36, disc = true, solidRim = false, m }) {
+export function knobbyWheel({ radius, tyre, width = 1, spokes = 36, disc = true, solidRim = false, knobs = true, m }) {
   const spin = new THREE.Group();
   const geo = new THREE.TorusGeometry(radius - tyre, tyre, 12, 64);
   const p = geo.attributes.position;
@@ -43,7 +43,7 @@ export function knobbyWheel({ radius, tyre, width = 1, spokes = 36, disc = true,
     const r = Math.hypot(x, y);
     if (r > radius - tyre * 0.6) {
       const phi = Math.atan2(y, x);
-      const knob = Math.sin(phi * 30) > 0.2 ? tyre * 0.22 : 0;
+      const knob = knobs && Math.sin(phi * 30) > 0.2 ? tyre * 0.22 : 0; // (slicks: none)
       const s = (r + knob) / r;
       p.setXY(i, x * s, y * s);
     }

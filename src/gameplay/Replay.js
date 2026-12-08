@@ -125,21 +125,28 @@ export class Recorder {
   clips() {
     const out = [];
     const end = this.time;
+    // Short lead-in, then the moment in slow motion (at most ~1.2 s of run time,
+    // so even big jumps don't drag on), then a quick follow-through.
+    const clip = (id, label, title, t0, t1, before, after) => {
+      const mid = (t0 + t1) / 2;
+      const half = Math.min(0.6, (t1 - t0) / 2 + 0.15);
+      out.push({ id, label, title, start: Math.max(0, t0 - before), end: Math.min(end, t1 + after), slow: [mid - half, mid + half] });
+    };
     if (this.bestTrick) {
       const t = this.bestTrick;
-      out.push({ id: 'trick', label: 'Best trick', title: t.name, start: Math.max(0, t.t0 - 1.6), end: Math.min(end, t.t1 + 1.6), slow: [t.t0 - 0.15, t.t1 + 0.3] });
+      clip('trick', 'Best trick', t.name, t.t0, t.t1, 0.7, 0.8);
     }
     if (this.wipeout) {
       const w = this.wipeout;
-      out.push({ id: 'wipeout', label: 'Wipeout', title: w.name, start: Math.max(0, w.t - 2.2), end: Math.min(end, w.t + 2.8), slow: [w.t - 0.4, w.t + 1.6] });
+      clip('wipeout', 'Wipeout', w.name, w.t, w.t + 0.6, 1.0, 1.4);
     }
     if (this.takedownAt) {
       const { t, name } = this.takedownAt;
-      out.push({ id: 'takedown', label: 'Takedown', title: `${name} is off!`, start: Math.max(0, t - 2), end: Math.min(end, t + 2.6), slow: [t - 0.4, t + 1.4] });
+      clip('takedown', 'Takedown', `${name} is off!`, t, t + 0.4, 1.0, 1.4);
     }
     if (this.finishAt != null) {
       const t = this.finishAt;
-      out.push({ id: 'finish', label: 'Finish', title: 'Across the line', start: Math.max(0, t - 4.5), end: Math.min(end, t + 1.8), slow: [t - 0.6, t + 0.6] });
+      clip('finish', 'Finish', 'Across the line', t - 0.3, t + 0.3, 1.5, 1.0);
     }
     return out;
   }
