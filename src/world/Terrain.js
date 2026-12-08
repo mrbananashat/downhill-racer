@@ -9,7 +9,7 @@ import { clamp, smoothstep } from '../utils/math.js';
  * so the bike always sits exactly on what you see.
  */
 export class Terrain {
-  constructor({ track, natural, cell, margin, chunkRows, material }) {
+  constructor({ track, natural, cell, margin, chunkRows, material, carve = null }) {
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (let i = 0; i < track.count; i++) {
       minX = Math.min(minX, track.px[i]); maxX = Math.max(maxX, track.px[i]);
@@ -44,6 +44,8 @@ export class Terrain {
           const lip = Math.exp(-((d - hw - 1.3) ** 2) / 0.8) * 0.18;
           h = th + (h - th) * blend + lip * (1 - blend * 0.5);
           t = 1 - smoothstep(hw + 0.5, hw + 3.5, d);
+          // Stream channels are dug in right up to the trail edge.
+          if (carve && d > hw + 0.3) h = carve(h, x, z);
         }
         heights[j * nx + i] = h;
         trail[j * nx + i] = t;

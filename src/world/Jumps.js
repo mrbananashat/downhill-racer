@@ -130,7 +130,7 @@ function featureBag(rng) {
  * Physics uses heightAt(), which matches the generated meshes exactly.
  */
 export class Jumps {
-  constructor({ track, terrain, rng, material, gap = [150, 90], scale = 1, straightness = 0.012, kind = 'kickers' }) {
+  constructor({ track, terrain, rng, material, gap = [150, 90], scale = 1, straightness = 0.012, kind = 'kickers', avoid = [] }) {
     this.halfWidth = track.halfWidth;
     this.list = [];
     this.group = new THREE.Group();
@@ -159,7 +159,9 @@ export class Jumps {
       const k1 = Math.min(track.count - 1, i + reach);
       for (let k = k0; k <= k1; k++) maxCurv = Math.max(maxCurv, Math.abs(track.curv[k]));
       const turn = Math.abs(wrapAngle(track.yaw[k1] - track.yaw[k0])); // total change of direction
-      if (maxCurv < straightness && turn < 0.2) {
+      // …and well clear of stream fords.
+      const wet = avoid.some((f) => f > k0 - 40 / track.ds && f < k1 + 30 / track.ds);
+      if (!wet && maxCurv < straightness && turn < 0.2) {
         const w = mx ? track.halfWidth * 2 + 1.2 : pick.width;
         this.list.push({
           i,

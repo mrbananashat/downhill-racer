@@ -24,6 +24,7 @@ export const ACHIEVEMENTS = [
   { id: 'score25k', name: 'High Roller', desc: 'Score 25,000 points in one run', coins: 400, check: (c) => c.event === 'run' && c.run.score >= 25000 },
   { id: 'near10', name: 'Close Shave', desc: '10 near misses in one run', coins: 250, check: (c) => c.event === 'run' && c.run.nearMisses >= 10 },
   { id: 'bowling', name: 'Strike!', desc: 'Knock over 5 fans in one run', coins: 150, check: (c) => c.event === 'run' && c.run.knocks >= 5 },
+  { id: 'splash', name: 'Making Waves', desc: 'Hit a stream ford at 50 km/h', coins: 150, check: (c) => c.event === 'splash' && c.speed >= 13.9 },
   { id: 'takedown', name: 'Bumper Bikes', desc: 'Knock another rider off their bike', coins: 150, check: (c) => c.event === 'takedown' },
   { id: 'takedown3', name: 'Demolition Derby', desc: 'Knock 3 riders off in one race', coins: 400, check: (c) => c.event === 'takedown' && c.count >= 3 },
   { id: 'online', name: 'Squad Up', desc: 'Finish an online race with friends', coins: 300, check: (c) => c.event === 'run' && c.run.finished && c.run.mode === 'online' },

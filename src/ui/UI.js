@@ -70,6 +70,13 @@ export class UI {
     click('btn-pause-settings', h.settings);
     click('trail-prev', () => h.trail(-1));
     click('trail-next', () => h.trail(1));
+    click('trail-pick', () => $('trail-list').classList.toggle('hidden'));
+    $('trail-list').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-trail]');
+      if (!b) return;
+      $('trail-list').classList.add('hidden');
+      h.pickTrail(b.dataset.trail);
+    });
     for (const b of document.querySelectorAll('#season-row button')) b.addEventListener('click', () => h.season(b.dataset.season));
     for (const b of document.querySelectorAll('#mode-row button[data-mode]')) b.addEventListener('click', () => h.mode(b.dataset.mode));
     click('btn-daily', h.daily);
@@ -242,8 +249,25 @@ export class UI {
     if (busy) this.setLoading(0, 'Loading…');
   }
 
+  /** The list of every trail under the trail name (the current one highlighted). */
+  setTrailList(trails, current) {
+    const list = $('trail-list');
+    list.innerHTML = '';
+    trails.forEach((t, k) => {
+      const b = document.createElement('button');
+      b.dataset.trail = t.id;
+      if (t.id === current) b.className = 'on';
+      b.textContent = `${String(k + 1).padStart(2, '0')} · ${t.name}`;
+      const sub = document.createElement('small');
+      sub.textContent = t.tag ?? t.region;
+      b.appendChild(sub);
+      list.appendChild(b);
+    });
+  }
+
   /** Shows a trail's name and description straight away (before it has loaded). */
   previewTrail(trail, index) {
+    for (const b of document.querySelectorAll('#trail-list button')) b.classList.toggle('on', b.dataset.trail === trail.id);
     $('menu-trail').textContent = trail.name;
     $('menu-trail-no').textContent = String(index + 1).padStart(2, '0');
     $('menu-region').textContent = `${trail.region} · ${SURFACES[trail.surface]?.name ?? 'Loam'}`;

@@ -70,7 +70,7 @@ export class Crowd {
    *   track, terrain, jumps, colliders (vegetation), waterLevel,
    *   startIndex, finishIndex, seed, winter
    */
-  constructor({ track, terrain, jumps, colliders, waterLevel, startIndex, finishIndex, seed, winter, standBack = 0, extraLines = [] }) {
+  constructor({ track, terrain, jumps, colliders, waterLevel, startIndex, finishIndex, seed, winter, standBack = 0, extraLines = [], wet = () => false }) {
     const rng = mulberry32(seed + 11);
     // What ragdolls land on: the ground plus any jump under them.
     this.ground = (x, z) => terrain.heightAt(x, z) + jumps.heightAt(x, z);
@@ -85,7 +85,7 @@ export class Crowd {
 
     const slopeOk = (x, z) => {
       const h = terrain.heightAt(x, z);
-      if (h < waterLevel + 1) return false;
+      if (h < waterLevel + 1 || wet(x, z)) return false;
       const dx = terrain.heightAt(x + 0.6, z) - terrain.heightAt(x - 0.6, z);
       const dz = terrain.heightAt(x, z + 0.6) - terrain.heightAt(x, z - 0.6);
       return Math.hypot(dx, dz) < 0.9; // not on a steep bank

@@ -20,6 +20,7 @@ import { Crowd } from './Crowd.js';
 import { Birds } from './Birds.js';
 import { CIRCUITS, circuitControlPoints } from './Circuits.js';
 import { buildKerbs } from './Kerbs.js';
+import { Streams } from './Streams.js';
 
 const NO_LAKE = { valley: 1, noise: 1, extra: 0 };
 
@@ -59,7 +60,12 @@ export class World {
     // The natural mountainside: a long descent, a valley, and layered noise.
     // (Circuits: rolling hills shaped round the track instead – see below.)
     let circuitGround = null;
+    let streams = null; // once planned, their channels are dug into the ground
     this.natural = (x, z) => {
+      const h = baseGround(x, z);
+      return streams ? streams.carve(h, x, z) : h;
+    };
+    const baseGround = (x, z) => {
       const L = lake ? lakeInfluence(lake, trail.grade, x, z) : NO_LAKE;
       if (circuitGround) return circuitGround(x, z) * L.noise + L.extra * 0.5;
       const valley = (0.0016 * x * x) / (1 + Math.abs(x) / 120);
@@ -82,6 +88,17 @@ export class World {
     lake = this.lakeShape = lakeShape(this.track);
     this.track.computeProfile(this.natural);
     if (circuit) circuitGround = makeCircuitGround(this.track, noise, relief);
+    // Streams (their own random numbers, so jumps and trees stay where they were).
+    this.streams = new Streams({
+      track: this.track,
+      ground: baseGround,
+      rng: mulberry32(trail.seed + 77),
+      lake: this.lakeShape,
+      circuit: !!circuit,
+      frozen: season.snow > 0.5,
+      finishIndex: circuit ? this.track.lapEnd : this.track.count - 40,
+    });
+    streams = this.streams;
 
     onProgress(0.3, 'Sculpting the mountain');
     await nextFrame();
@@ -90,11 +107,13 @@ export class World {
       track: this.track,
       natural: this.natural,
       material: terrainMat,
+      carve: (h, x, z) => this.streams.carve(h, x, z),
       ...CONFIG.terrain,
     });
     scene.add(this.terrain.group);
     const far = buildFarTerrain({ natural: this.natural, inner: this.terrain, material: terrainMat });
     scene.add(far.mesh);
+    scene.add(this.streams.buildMesh(this.terrain));
 
     // The lake in the basin below the finish.
     this.lake = new Lake({
@@ -123,6 +142,7 @@ export class World {
       gap: trail.jumpGap,
       scale: trail.jumpScale,
       kind: trail.features,
+      avoid: this.streams.fords.map((f) => f.i),
       // Twistier trails accept slightly gentler bends, but never real corners.
       straightness: 0.012 * Math.min(1.2, Math.max(1, trail.wander) ** 2),
     });
@@ -144,6 +164,7 @@ export class World {
       season,
       trail,
       waterLevel: this.lake.level,
+      wet: (x, z, m) => this.streams.wet(x, z, m),
     });
     scene.add(this.vegetation.group);
 
@@ -189,6 +210,7 @@ export class World {
       finishIndex: this.finishIndex,
       seed: trail.seed,
       winter: season.snow > 0.5,
+      wet: (x, z) => this.streams.wet(x, z, 2.5),
       ...(circuit ? circuitCrowds(this.track) : {}),
     });
     scene.add(this.crowd.group);
@@ -232,6 +254,7 @@ export class World {
     this.weather.update(dt, camera);
     this.vegetation.update(camera.position);
     this.lake.update(dt);
+    this.streams.update(dt);
     this.crowd.update(dt, focus);
     this.birds.update(dt);
   }

@@ -119,6 +119,7 @@ export class Game {
       garage: () => this.openGarage(),
       settings: () => this.openSettings(),
       trail: (dir) => this.changeTrail(dir),
+      pickTrail: (id) => this.changeTrail(0, id),
       season: (id) => this.changeSeason(id),
       mode: (m) => this.setMode(m),
       daily: () => this.playDaily(),
@@ -137,6 +138,13 @@ export class Game {
     });
     this.ui.setName(this.save.data.name);
     this.ui.setMode(this.save.data.mode);
+    this.ui.setTrailList(TRAILS, this.save.data.trail);
+    // On the menu, ← and → switch trails.
+    window.addEventListener('keydown', (e) => {
+      if (this.state !== 'menu' || this.overlay || e.target.closest?.('input')) return;
+      if (e.code === 'ArrowLeft') this.changeTrail(-1);
+      if (e.code === 'ArrowRight') this.changeTrail(1);
+    });
     this.ui.setAchievementCount(this.achievements.count, ACHIEVEMENTS.length);
     this.garage = new Garage(document.getElementById('garage'), this.save, {
       preview: (bikeId, outfitId) => this.buildBikeModel(bikeId, outfitId),
@@ -181,7 +189,7 @@ export class Game {
     this.falls?.clear();
     this.remote?.dispose();
     this.remote = null;
-    const keep = [this.bikeModel?.root, this.dust?.points].filter(Boolean);
+    const keep = [this.bikeModel?.root, this.dust?.points, this.spray?.points].filter(Boolean);
     this.world?.dispose(keep);
     const scene = new THREE.Scene();
     const world = new World(scene, this.renderer, this.quality, trail, season);
@@ -196,10 +204,13 @@ export class Game {
       this.bike = new BikeController(world);
       this.chase = new ChaseCamera(this.camera, world);
       this.dust = new Dust(scene);
+      this.spray = new Dust(scene, 400); // water thrown up in streams
+      this.spray.material.uniforms.uColor.value.set('#eaf6ff');
       this.nearMiss = new NearMiss(world);
     } else {
       this.bike.world = this.chase.world = this.nearMiss.world = world;
       scene.add(this.dust.points);
+      scene.add(this.spray.points);
     }
     const surface = SURFACES[trail.surface] ?? SURFACES.dirt;
     this.bike.grip = season.grip * surface.grip; // snow and loose gravel both slide
@@ -233,12 +244,14 @@ export class Game {
     }
   }
 
-  changeTrail(dir) {
+  /** Next/previous trail (dir ±1), or straight to trail `id`. */
+  changeTrail(dir, id = null) {
     if (this.overlay === 'lobby' && !this.net.isHost) return;
     if (this.state !== 'menu' && this.state !== 'loading') return;
     const ids = TRAILS.map((t) => t.id);
     const cur = this.pendingWorld?.[0] ?? this.save.data.trail ?? ids[0];
-    const next = ids[(ids.indexOf(cur) + dir + ids.length) % ids.length];
+    const next = id ?? ids[(ids.indexOf(cur) + dir + ids.length) % ids.length];
+    if (next === cur && id) return;
     this.save.setChoice('trail', next);
     this.ui.previewTrail(trailById(next), ids.indexOf(next));
     this.loadWorld(next, this.save.data.season);
@@ -705,6 +718,7 @@ export class Game {
       const focus = this.state === 'replay' ? this.replay.proxies[0].pos : bike.pos;
       this.world.update(dt, this.camera, this.tmp.copy(focus).addScaledVector(this.forward(), 12));
       this.dust.update(dt, this.renderer, this.camera);
+      this.spray.update(dt, this.renderer, this.camera);
     }
     if (this.state === 'playing' || this.state === 'finished' || this.state === 'countdown' || this.state === 'paused') {
       const sc = this.score;
@@ -769,6 +783,8 @@ export class Game {
       }
     }
 
+    this.water(dt);
+
     // Events first: a crash this frame must end the run before more scoring.
     for (const e of bike.events) this.handleEvent(e);
     bike.events.length = 0;
@@ -781,6 +797,49 @@ export class Game {
       if (bike.trackIndex >= this.world.finishIndex) this.finish();
     }
     this.emitDust(dt);
+  }
+
+  /** Is this bike riding through a stream? */
+  inWater(b) {
+    const S = this.world.streams;
+    if (b.airborne || b.crashed || S.frozen) return false;
+    const level = S.waterAt(b.pos.x, b.pos.z);
+    return level != null && b.pos.y < level + 0.15;
+  }
+
+  /** Streams: water slows you down and sprays up; hitting a ford fast scores a Splash. */
+  water(dt) {
+    const b = this.bike;
+    const drag = (v) => (2.5 + 0.02 * v * v) * dt;
+    for (const r of this.rivals?.list ?? []) if (this.inWater(r.bike)) r.bike.speed = Math.max(0, r.bike.speed - drag(r.bike.speed));
+    const wet = this.inWater(b);
+    if (wet) {
+      const v = b.speed;
+      b.speed = Math.max(0, v - drag(v));
+      // Spray off both sides of the front wheel, more the faster you go.
+      this.sprayAcc = (this.sprayAcc ?? 0) + v * 2.2 * dt;
+      const n = Math.floor(this.sprayAcc);
+      if (n > 0) {
+        this.sprayAcc -= n;
+        const fx = Math.sin(b.moveYaw);
+        const fz = Math.cos(b.moveYaw);
+        for (const side of [-1, 1]) {
+          const vel = this.tmp2.set(fz * side * (1 + v * 0.12) + fx * v * 0.25, 1.5 + v * 0.14, -fx * side * (1 + v * 0.12) + fz * v * 0.25);
+          this.spray.emit(this.tmp.set(b.pos.x + fx * 0.5, b.pos.y + 0.15, b.pos.z + fz * 0.5), vel, Math.ceil(n / 2), 0.35, 0.45 + v * 0.015, 0.7);
+        }
+      }
+    }
+    if (wet && !this.wasWet && b.speed > 4) {
+      const k = Math.min(1, b.speed / 20);
+      this.audio.splash(k);
+      this.chase.addShake(0.12 + k * 0.15);
+      this.spray.emit(this.tmp.copy(b.pos).setY(b.pos.y + 0.2), this.tmp2.set(0, 2 + k * 3, 0), Math.round(14 + k * 26), 1.2, 0.7, 0.9);
+      if (this.state === 'playing' && b.speed > 9) {
+        this.score.action('Splash!', 150 + Math.round(b.speed * 8), 'Through the ford', 'good');
+        this.achievements.check({ event: 'splash', speed: b.speed });
+      }
+    }
+    this.wasWet = wet;
   }
 
   handleEvent(e) {
