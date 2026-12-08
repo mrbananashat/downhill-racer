@@ -67,8 +67,9 @@ export class ChaseCamera {
     const fz = Math.cos(this.heading);
 
     this.air = instant ? 0 : damp(this.air, bike.airborne ? 1 : 0, bike.airborne ? 2.5 : 4, dt);
-    const dist = 4.4 + speed * 0.07 + this.air * 1.4;
-    const height = 1.85 + speed * 0.018 + this.air * 1.1;
+    const k = bike.vehicle?.camera ?? 1; // bigger vehicles: camera further back
+    const dist = (4.4 + speed * 0.07 + this.air * 1.4) * k;
+    const height = (1.85 + speed * 0.018 + this.air * 1.1) * Math.sqrt(k);
 
     const t = this._target.set(bike.pos.x - fx * dist, bike.pos.y + height, bike.pos.z - fz * dist);
     if (instant) {
@@ -118,7 +119,7 @@ export class ChaseCamera {
     this.orbitSwing = damp(this.orbitSwing ?? 0.9, garage ? 0.45 : 0.9, 2, dt);
     const a = bike.yaw + this.orbitBase + Math.sin(this.orbitAngle) * this.orbitSwing;
     this.orbitRadius = damp(this.orbitRadius, this.orbitTarget, 3, dt);
-    const r = this.orbitRadius;
+    const r = this.orbitRadius * (bike.vehicle?.camera ?? 1);
     const y = this.world.groundHeight(bike.pos.x + Math.sin(a) * r, bike.pos.z + Math.cos(a) * r);
     this.camera.position.set(bike.pos.x + Math.sin(a) * r, Math.max(y, bike.pos.y) + 1.6, bike.pos.z + Math.cos(a) * r);
     // On portrait screens the garage panel fills the bottom half, so aim

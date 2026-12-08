@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config.js';
 import { clamp, damp, lerp, wrapAngle } from '../utils/math.js';
-import { HALF_WHEELBASE } from './BikeModel.js';
+import { VEHICLE_TYPES } from '../gameplay/Catalog.js';
 
 const G = CONFIG.bike.gravity;
 const TAU = Math.PI * 2;
@@ -14,7 +14,7 @@ const FLIP_ASSIST = 2.6; // same for flips
 const POSE_RATE = 9; // how fast the rider moves into/out of Superman & No Hander
 
 /**
- * Arcade bike physics.
+ * Arcade bike physics (also drives the dirt bikes and 4x4s: see setVehicle).
  *
  * The bike moves in the direction `moveYaw` at `speed`, while gravity along
  * the slope, pedalling, braking and drag change the speed. Height follows the
@@ -31,6 +31,7 @@ export class BikeController {
     this.grip = 1; // season surface grip (winter snow < 1)
     // Bike + rider upgrade stats (see computeStats in gameplay/Catalog.js).
     this.setStats({ topSpeed: CONFIG.bike.maxSpeed, accel: 5.5, handling: 1, air: 1, landing: 1 });
+    this.setVehicle(VEHICLE_TYPES.mtb);
     this.near = { i: 0, dist: 0, lat: 0 };
     this.suspension = { front: 0.04, rear: 0.04, vf: 0, vr: 0 };
     this.reset(CONFIG.startIndex, 0);
@@ -41,6 +42,12 @@ export class BikeController {
     this.stats = stats;
     // Drag ∝ 1/topSpeed², so a faster bike settles at a proportionally higher speed.
     this.dragCoef = 0.0032 * (CONFIG.bike.maxSpeed / stats.topSpeed) ** 2;
+  }
+
+  /** Mountain bike, dirt bike or 4x4 (a profile from VEHICLE_TYPES). */
+  setVehicle(profile) {
+    this.vehicle = profile;
+    this.roll = 0; // 4x4s: sideways tilt of the ground under the wheels
   }
 
   /** Places the bike on the trail at station `i`, facing downhill. */
@@ -90,9 +97,20 @@ export class BikeController {
     const fx = Math.sin(this.yaw);
     const fz = Math.cos(this.yaw);
     const w = this.world;
-    const front = w.groundHeight(this.pos.x + fx * HALF_WHEELBASE, this.pos.z + fz * HALF_WHEELBASE);
-    const rear = w.groundHeight(this.pos.x - fx * HALF_WHEELBASE, this.pos.z - fz * HALF_WHEELBASE);
-    return { front, rear, mid: (front + rear) / 2, pitch: Math.atan2(rear - front, HALF_WHEELBASE * 2) };
+    const hw = this.vehicle.halfWheelbase;
+    const front = w.groundHeight(this.pos.x + fx * hw, this.pos.z + fz * hw);
+    const rear = w.groundHeight(this.pos.x - fx * hw, this.pos.z - fz * hw);
+    const g = { front, rear, mid: (front + rear) / 2, pitch: Math.atan2(rear - front, hw * 2), roll: 0 };
+    const ht = this.vehicle.halfTrack;
+    if (ht) {
+      // Four wheels: the body also tilts with the ground side to side.
+      // The vehicle's left (+x in model space) is (cos yaw, -sin yaw).
+      const left = w.groundHeight(this.pos.x + fz * ht, this.pos.z - fx * ht);
+      const right = w.groundHeight(this.pos.x - fz * ht, this.pos.z + fx * ht);
+      g.roll = Math.atan2(left - right, ht * 2);
+      g.mid = Math.max(g.mid, (left + right) / 2);
+    }
+    return g;
   }
 
   /**
@@ -121,8 +139,15 @@ export class BikeController {
       let acc = (-G * slope) / Math.sqrt(1 + slope * slope);
 
       // Auto-pedal when slow so the bike always keeps rolling downhill.
+      // (`pedalling` means "on the throttle" for vehicles with an engine.)
       this.pedalling = c.pedal || (this.speed < 5 && !c.brake);
-      if (this.pedalling) acc += (c.pedal ? this.stats.accel : 3) * clamp(1 - this.speed / 15, 0, 1);
+      if (this.vehicle.engine) {
+        // Engines pull all the way up to top speed, fading near the limit.
+        if (this.pedalling) acc += (c.pedal ? this.stats.accel : 3) * clamp(1 - (this.speed / this.stats.topSpeed) ** 2, 0, 1);
+        else acc -= 0.8; // engine braking
+      } else if (this.pedalling) {
+        acc += (c.pedal ? this.stats.accel : 3) * clamp(1 - this.speed / 15, 0, 1);
+      }
       this.braking = c.brake && this.speed > 0.5;
       if (this.braking) acc -= 8.5;
 
@@ -143,7 +168,8 @@ export class BikeController {
       this.yaw = this.moveYaw + this.slip;
 
       // --- Lean ------------------------------------------------------------
-      const leanTarget = this.steer * clamp(this.speed / 9, 0, 1) * (this.drifting ? 0.75 : 0.55);
+      const leanAmount = this.drifting ? this.vehicle.lean * 1.36 : this.vehicle.lean;
+      const leanTarget = this.steer * clamp(this.speed / 9, 0, 1) * leanAmount;
       this.lean = damp(this.lean, leanTarget, 7, dt);
       this.superman = damp(this.superman, 0, POSE_RATE * 1.5, dt);
       this.noHander = damp(this.noHander, 0, POSE_RATE * 1.5, dt);
@@ -167,8 +193,11 @@ export class BikeController {
     this.vy -= G * dt;
     this.pos.y += this.vy * dt;
 
-    if (!this.airborne && g.mid - this.pos.y > 0.55 && this.speed > 3) {
+    const rise = g.mid - this.pos.y;
+    if (!this.airborne && rise > this.vehicle.clip && rise > this.speed * dt * 0.9 && this.speed > 3) {
       // Ground jumped up in front of us (side of a kicker, a rock face).
+      // A steep-but-smooth kicker lip at speed also rises fast, so this
+      // only counts when the step is steeper than ~45° over the frame.
       this.crash('Clipped it!');
       return;
     }
@@ -188,7 +217,7 @@ export class BikeController {
     }
     // Bunny hop.
     if (!this.airborne && this.jumpBuffer > 0) {
-      this.vy = Math.max(this.vy, 0) + 4.6;
+      this.vy = Math.max(this.vy, 0) + this.vehicle.hop;
       this.pos.y += 0.02;
       this.takeOff(c);
       this.jumpBuffer = 0;
@@ -203,6 +232,8 @@ export class BikeController {
     } else {
       this.pitch = damp(this.pitch, g.pitch, 18, dt);
     }
+    // 4x4s sit on the ground across their width too (lean adds body roll).
+    this.roll = this.airborne ? damp(this.roll, 0, 2, dt) : damp(this.roll, g.roll, 14, dt);
 
     this.updateSuspension(dt, g);
     this.landingCrouch = damp(this.landingCrouch, 0, 3, dt);
@@ -218,17 +249,18 @@ export class BikeController {
     }
 
     // --- Obstacles -----------------------------------------------------------------
-    const hit = this.world.hitObstacle(this.pos.x, this.pos.z, 0.35);
+    const r = this.vehicle.hitRadius;
+    const hit = this.world.hitObstacle(this.pos.x, this.pos.z, r);
     if (hit) {
       if (this.speed > 5) {
-        this.crash('Bailed!');
+        this.crash(hit.reason ?? 'Bailed!');
       } else {
         // Slow bump: push the bike out of the obstacle.
         const dx = this.pos.x - hit.x;
         const dz = this.pos.z - hit.z;
         const d = Math.hypot(dx, dz) || 1;
-        this.pos.x = hit.x + (dx / d) * (hit.r + 0.36);
-        this.pos.z = hit.z + (dz / d) * (hit.r + 0.36);
+        this.pos.x = hit.x + (dx / d) * (hit.r + r + 0.01);
+        this.pos.z = hit.z + (dz / d) * (hit.r + r + 0.01);
         this.speed *= 0.3;
       }
     }
@@ -278,6 +310,8 @@ export class BikeController {
     else this.flip = damp(this.flip, Math.round(this.flip / TAU) * TAU, FLIP_ASSIST, dt);
 
     // Body tricks: blend the pose in/out and time how long it is held.
+    // (Not possible from the driver's seat of a 4x4.)
+    if (!this.vehicle.bodyTricks) return;
     this.superman = damp(this.superman, !L.grab && c.drift ? 1 : 0, POSE_RATE, dt);
     this.noHander = damp(this.noHander, !L.hands && c.jumpHeld ? 1 : 0, POSE_RATE, dt);
     if (this.superman > 0.7) this.trick.supermanTime += dt;
@@ -339,7 +373,7 @@ export class BikeController {
       if (!this.airborne) s[vkey] += dv * 0.35;
       const rest = this.airborne ? 0 : 0.04 + (this.braking && k === 0 ? 0.03 : 0);
       s[vkey] += (-180 * (s[key] - rest) - 16 * s[vkey]) * dt;
-      s[key] = clamp(s[key] + s[vkey] * dt, -0.01, 0.19);
+      s[key] = clamp(s[key] + s[vkey] * dt, -0.01, this.vehicle.travel);
     }
   }
 

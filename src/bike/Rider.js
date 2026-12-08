@@ -169,7 +169,12 @@ export class Rider {
     // `stretch` (Superman trick) lifts the hips and pushes them back.
     const st = p.stretch ?? 0;
     v.hip.set(p.shift ?? 0, lerp(1.04, 0.8, c) + st * 0.1, lerp(-0.14, -0.27, c) - st * 0.22);
-    const spineAngle = lerp(lerp(0.72, 1.08, c), 1.3, st); // forward lean from vertical
+    let spineAngle = lerp(lerp(0.72, 1.08, c), 1.3, st); // forward lean from vertical
+    if (p.seat) {
+      // Sitting (4x4 driver): hips fixed on the seat, back nearly upright.
+      v.hip.copy(p.seat);
+      spineAngle = p.spineAngle ?? 0.2;
+    }
     v.spine.set(0, Math.cos(spineAngle), Math.sin(spineAngle));
     v.chest.copy(v.hip).addScaledVector(v.spine, TORSO);
 

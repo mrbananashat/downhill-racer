@@ -4,7 +4,6 @@
 // closest gap. When it drops out of range (we've passed it without hitting
 // it) the near miss is reported.
 
-const BIKE_RADIUS = 0.35; // matches the radius used for crash checks
 const RANGE = 1.2; // gap (metres) that counts as "near"
 const MIN_SPEED = 9; // m/s – no points for tiptoeing past at walking pace
 
@@ -29,10 +28,11 @@ export class NearMiss {
       return;
     }
     const { x, z } = bike.pos;
+    const radius = bike.vehicle.hitRadius; // matches the crash checks
     const seen = this.seen;
     seen.clear();
     this.world.vegetation.colliders.query(x, z, (o) => {
-      const gap = Math.hypot(x - o.x, z - o.z) - o.r - BIKE_RADIUS;
+      const gap = Math.hypot(x - o.x, z - o.z) - o.r - radius;
       if (gap < RANGE) {
         seen.add(o);
         const prev = this.tracking.get(o);

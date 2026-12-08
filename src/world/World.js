@@ -16,6 +16,8 @@ import { buildMountains } from './Mountains.js';
 import { Lighting } from './Lighting.js';
 import { buildGate } from './Gates.js';
 import { Lake, lakeShape, lakeInfluence } from './Lake.js';
+import { Crowd } from './Crowd.js';
+import { Birds } from './Birds.js';
 
 const NO_LAKE = { valley: 1, noise: 1, extra: 0 };
 
@@ -166,6 +168,22 @@ export class World {
     scene.add(buildGate({ track: this.track, terrain: this.terrain, i: this.startGateIndex, text: 'RIDGELINE', style: 'start' }));
     scene.add(buildGate({ track: this.track, terrain: this.terrain, i: this.finishIndex, text: 'FINISH', style: 'finish' }));
 
+    // Spectators at the kickers and the finish, and birds in the sky.
+    this.crowd = new Crowd({
+      track: this.track,
+      terrain: this.terrain,
+      jumps: this.jumps,
+      colliders: this.vegetation.colliders,
+      waterLevel: this.lake.level,
+      startIndex: this.startGateIndex,
+      finishIndex: this.finishIndex,
+      seed: trail.seed,
+      winter: season.snow > 0.5,
+    });
+    scene.add(this.crowd.group);
+    this.birds = new Birds({ track: this.track, ground: this.natural, lake: this.lake, seed: trail.seed, winter: season.snow > 0.5 });
+    scene.add(this.birds.group);
+
     onProgress(1, 'Ready');
   }
 
@@ -189,7 +207,7 @@ export class World {
       }
       return false;
     });
-    return hit;
+    return hit ?? this.crowd.hit(x, z, radius);
   }
 
   /** Per-frame updates: wind, sky, and the sun's shadow box. */
@@ -200,6 +218,8 @@ export class World {
     this.lighting.update(focus);
     this.weather.update(dt, camera);
     this.lake.update(dt);
+    this.crowd.update(dt, focus);
+    this.birds.update(dt);
   }
 
   /** Frees GPU memory for everything in the scene except `keep` objects. */

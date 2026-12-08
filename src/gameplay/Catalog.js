@@ -2,12 +2,32 @@
 // Prices are in coins (you earn 1 coin per 100 points).
 
 /**
- * Bikes. Stats:
+ * Vehicle types. Each one changes how the physics, camera and sound behave.
+ *   halfWheelbase – metres from the centre to each axle (ground sampling)
+ *   halfTrack     – 4x4s: metres from the centre to each side (body roll)
+ *   lean          – how far it banks into turns (4x4s roll outwards a little)
+ *   engine        – motor instead of pedals: power all the way to top speed
+ *   hitRadius     – size for tree/rock collisions
+ *   hop           – bunny-hop strength (m/s)
+ *   clip          – how big a sudden step it can ride up before crashing
+ *   travel        – suspension travel (metres)
+ *   bodyTricks    – Superman / No Hander possible (not from a driver's seat!)
+ *   camera        – chase camera distance multiplier
+ */
+export const VEHICLE_TYPES = {
+  mtb: { name: 'Mountain bike', halfWheelbase: 0.63, lean: 0.55, engine: false, hitRadius: 0.35, hop: 4.6, clip: 0.55, travel: 0.19, bodyTricks: true, camera: 1 },
+  moto: { name: 'Dirt bike', halfWheelbase: 0.74, lean: 0.62, engine: true, hitRadius: 0.4, hop: 5.0, clip: 0.65, travel: 0.28, bodyTricks: true, camera: 1.12 },
+  truck: { name: '4x4', halfWheelbase: 1.35, halfTrack: 0.86, lean: -0.07, engine: true, hitRadius: 0.95, hop: 4.2, clip: 0.85, travel: 0.3, bodyTricks: false, camera: 1.38 },
+};
+
+/**
+ * Bikes and other vehicles. Stats:
  *   topSpeed  – m/s the bike can reach (lower air drag on faster bikes)
  *   accel     – pedalling power
  *   handling  – steering response multiplier
  *   air       – spin/flip speed multiplier
- * `paint` is the factory colour scheme; you can repaint any bike you own.
+ * `paint` is the factory colour scheme; you can repaint any vehicle you own.
+ * `type` is a key of VEHICLE_TYPES (mountain bikes if left out).
  */
 export const BIKES = [
   {
@@ -41,6 +61,44 @@ export const BIKES = [
     price: 7000,
     stats: { topSpeed: 35.5, accel: 7.2, handling: 1.15, air: 1.2 },
     paint: { frame: '#16181c', spring: '#c8ff2e', rim: '#c8ff2e', stanchion: '#16181c', finish: 'metallic', number: 99 },
+  },
+  // --- Dirt bikes: engines mean more speed on the flat and bigger air.
+  {
+    id: 'scrambler',
+    type: 'moto',
+    name: 'Scrambler 250',
+    blurb: 'Light two-stroke dirt bike. Revs hard and flicks around in the air.',
+    price: 2500,
+    stats: { topSpeed: 38, accel: 9, handling: 1.05, air: 1.1 },
+    paint: { frame: '#ff8a1f', spring: '#16181c', rim: '#16181c', stanchion: '#d7a246', finish: 'gloss', number: 14 },
+  },
+  {
+    id: 'thunder',
+    type: 'moto',
+    name: 'Thunder 450',
+    blurb: 'Big four-stroke race bike. Brutal pull and the highest top speed.',
+    price: 6000,
+    stats: { topSpeed: 43, accel: 11.5, handling: 1.0, air: 1.05 },
+    paint: { frame: '#1f5bff', spring: '#ffd21a', rim: '#e8e8e4', stanchion: '#d7a246', finish: 'gloss', number: 45 },
+  },
+  // --- 4x4s: heavy and stable, slower to spin, but they shrug off rough landings.
+  {
+    id: 'rockhopper',
+    type: 'truck',
+    name: 'Rockhopper 4x4',
+    blurb: 'Open-top trail 4x4 with a roll cage. Steady, tough and great fun off the kickers.',
+    price: 3500,
+    stats: { topSpeed: 35, accel: 7.5, handling: 0.85, air: 0.75 },
+    paint: { frame: '#2ea05a', spring: '#ffd21a', rim: '#2a2c30', stanchion: '#16181c', finish: 'matte', number: 4 },
+  },
+  {
+    id: 'titan',
+    type: 'truck',
+    name: 'Titan Trophy Truck',
+    blurb: 'Long-travel desert racer. Flat out it is a rocket, and it soaks up anything.',
+    price: 8000,
+    stats: { topSpeed: 41, accel: 10, handling: 0.9, air: 0.85 },
+    paint: { frame: '#e8e8e4', spring: '#ff2d55', rim: '#16181c', stanchion: '#ff2d55', finish: 'gloss', number: 1 },
   },
 ];
 
@@ -78,6 +136,8 @@ export const UPGRADES = [
 export const MAX_LEVEL = 5;
 
 export const bikeById = (id) => BIKES.find((b) => b.id === id) ?? BIKES[0];
+export const vehicleType = (bikeId) => VEHICLE_TYPES[bikeById(bikeId).type ?? 'mtb'];
+export const typeId = (bikeId) => bikeById(bikeId).type ?? 'mtb';
 export const outfitById = (id) => OUTFITS.find((o) => o.id === id) ?? OUTFITS[0];
 
 /**
@@ -92,7 +152,8 @@ export function computeStats(bikeId, upgrades) {
     accel: b.accel + lv('speed') * 0.25,
     handling: b.handling * (1 + lv('handling') * 0.05),
     air: b.air * (1 + lv('air') * 0.06),
-    landing: 1 + lv('landing') * 0.07, // widens landing tolerances
+    // Widens landing tolerances; 4x4 suspension forgives a lot more.
+    landing: (1 + lv('landing') * 0.07) * (bikeById(bikeId).type === 'truck' ? 1.25 : 1),
   };
 }
 
@@ -100,8 +161,8 @@ export function computeStats(bikeId, upgrades) {
 export function statBars(stats) {
   const r = (v, lo, hi) => Math.max(0.04, Math.min(1, (v - lo) / (hi - lo)));
   return [
-    { name: 'Top speed', value: r(stats.topSpeed, 27, 40) },
-    { name: 'Acceleration', value: r(stats.accel, 4.5, 8.5) },
+    { name: 'Top speed', value: r(stats.topSpeed, 27, 46) },
+    { name: 'Acceleration', value: r(stats.accel, 4.5, 13) },
     { name: 'Handling', value: r(stats.handling, 0.8, 1.6) },
     { name: 'Air', value: r(stats.air, 0.8, 1.6) },
   ];

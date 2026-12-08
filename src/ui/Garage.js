@@ -1,5 +1,6 @@
 import {
   BIKES,
+  VEHICLE_TYPES,
   OUTFITS,
   UPGRADES,
   MAX_LEVEL,
@@ -16,7 +17,7 @@ const fmt = (n) => Math.round(n).toLocaleString();
 const coin = (n) => `<span class="coin"></span>${fmt(n)}`;
 
 const TABS = [
-  { id: 'bikes', name: 'Bikes' },
+  { id: 'bikes', name: 'Vehicles' },
   { id: 'paint', name: 'Paint shop' },
   { id: 'rider', name: 'Rider kit' },
   { id: 'upgrades', name: 'Upgrades' },
@@ -143,13 +144,18 @@ export class Garage {
 
   render_bikes() {
     const save = this.save;
+    let lastType = null;
     return BIKES.map((b) => {
+      // A heading before each group: mountain bikes, dirt bikes, 4x4s.
+      const type = b.type ?? 'mtb';
+      const heading = type !== lastType ? `<div class="g-group">${VEHICLE_TYPES[type].name}s</div>` : '';
+      lastType = type;
       const sel = b.id === this.sel.bike;
       const tag = save.data.bike === b.id ? 'Equipped' : save.owns('bike', b.id) ? 'Owned' : coin(b.price);
       const bars = statBars(computeStats(b.id, save.data.upgrades))
         .map((s) => `<div class="stat"><span>${s.name}</span><i><b style="width:${(s.value * 100).toFixed(0)}%"></b></i></div>`)
         .join('');
-      return `
+      return `${heading}
         <div class="g-card${sel ? ' sel' : ''}" data-act="sel-bike" data-id="${b.id}">
           <div class="g-card-head"><b>${b.name}</b><span class="g-tag">${tag}</span></div>
           <p>${b.blurb}</p>
@@ -170,13 +176,20 @@ export class Garage {
       (f) => `<button class="${p.finish === f.id ? 'on' : ''}" data-act="paint" data-key="finish" data-value="${f.id}">${f.name}</button>`
     ).join('')}</div>`;
     const num = Number(p.number) || 1;
+    // Same paint slots on every vehicle, named for what they colour.
+    const type = bikeById(id).type ?? 'mtb';
+    const L = {
+      mtb: { frame: 'Frame', spring: 'Shock spring', stanchion: 'Fork legs', rim: 'Rims' },
+      moto: { frame: 'Plastics', spring: 'Shock spring', stanchion: 'Fork tubes', rim: 'Rims' },
+      truck: { frame: 'Body', spring: 'Coil springs', stanchion: 'Roll cage', rim: 'Wheels' },
+    }[type];
     return `
       <div class="g-note">Build your own look for the <b>${bikeById(id).name}</b>. Repainting is free.</div>
-      <div class="g-row"><label>Frame</label>${swatches('frame', PAINT_SWATCHES)}</div>
+      <div class="g-row"><label>${L.frame}</label>${swatches('frame', PAINT_SWATCHES)}</div>
       <div class="g-row"><label>Finish</label>${finishes}</div>
-      <div class="g-row"><label>Shock spring</label>${swatches('spring', PAINT_SWATCHES)}</div>
-      <div class="g-row"><label>Fork legs</label>${swatches('stanchion', FORK_SWATCHES)}</div>
-      <div class="g-row"><label>Rims</label>${swatches('rim', RIM_SWATCHES)}</div>
+      <div class="g-row"><label>${L.spring}</label>${swatches('spring', PAINT_SWATCHES)}</div>
+      <div class="g-row"><label>${L.stanchion}</label>${swatches('stanchion', type === 'truck' ? PAINT_SWATCHES : FORK_SWATCHES)}</div>
+      <div class="g-row"><label>${L.rim}</label>${swatches('rim', RIM_SWATCHES)}</div>
       <div class="g-row"><label>Race number</label>
         <div class="seg number">
           <button data-act="paint" data-key="number" data-value="${num <= 1 ? 99 : num - 1}">−</button>
@@ -204,7 +217,7 @@ export class Garage {
   render_upgrades() {
     const save = this.save;
     return (
-      `<div class="g-note">Upgrades train your rider and apply to every bike.</div>` +
+      `<div class="g-note">Upgrades train your rider and apply to every vehicle.</div>` +
       UPGRADES.map((u) => {
         const lv = save.upgradeLevel(u.id);
         const pips = Array.from({ length: MAX_LEVEL }, (_, i) => `<i class="${i < lv ? 'on' : ''}"></i>`).join('');

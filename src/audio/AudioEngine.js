@@ -111,8 +111,58 @@ export class AudioEngine {
     this.squealOsc.connect(sqF).connect(this.squealGain).connect(this.sfxBus);
     this.squealOsc.start();
 
+    this.buildEngine();
+    // Crowd: a murmur that swells as you pass spectators.
+    this.crowd = this.loop(this.white, 'bandpass', 900, 0.7);
+    this.crowd2 = this.loop(this.brown, 'bandpass', 420, 0.9);
+
     this.music = new Music(ctx, this.musicBus);
     this.setLevels(this.levels);
+  }
+
+  /**
+   * Engine for dirt bikes and 4x4s: a sawtooth and a sub-octave square,
+   * pulsed by a "firing" oscillator for a chugging feel, through a low-pass.
+   */
+  buildEngine() {
+    const ctx = this.ctx;
+    this.engOsc = ctx.createOscillator();
+    this.engOsc.type = 'sawtooth';
+    this.engSub = ctx.createOscillator();
+    this.engSub.type = 'square';
+    const subGain = ctx.createGain();
+    subGain.gain.value = 0.6;
+    this.engFilter = ctx.createBiquadFilter();
+    this.engFilter.type = 'lowpass';
+    this.engFilter.Q.value = 2.5;
+    // Amplitude pulsing at the firing rate.
+    this.engPulse = ctx.createGain();
+    this.engPulse.gain.value = 0.6;
+    this.engLfo = ctx.createOscillator();
+    this.engLfo.type = 'square';
+    const lfoDepth = ctx.createGain();
+    lfoDepth.gain.value = 0.4;
+    this.engLfo.connect(lfoDepth).connect(this.engPulse.gain);
+    this.engGain = ctx.createGain();
+    this.engGain.gain.value = 0;
+    this.engOsc.connect(this.engFilter);
+    this.engSub.connect(subGain).connect(this.engFilter);
+    this.engFilter.connect(this.engPulse).connect(this.engGain).connect(this.sfxBus);
+    for (const o of [this.engOsc, this.engSub, this.engLfo]) {
+      o.frequency.value = 30;
+      o.start();
+    }
+    this.rpm = 0;
+    this.setVehicle(this.vehicleKind ?? 'mtb');
+  }
+
+  /** 'mtb' (no engine), 'moto' (revvy single cylinder) or 'truck' (deep V8). */
+  setVehicle(kind) {
+    this.vehicleKind = kind;
+    this.engineDef = {
+      moto: { idle: 32, redline: 150, gears: 5, bright: 1.0, level: 0.16 },
+      truck: { idle: 24, redline: 95, gears: 4, bright: 0.6, level: 0.2 },
+    }[kind] ?? null;
   }
 
   noiseBuffer(seconds, kind) {
@@ -184,10 +234,18 @@ export class AudioEngine {
     this.set(this.wind.filter.frequency, 350 + v * 40, 0.2);
 
     // Hub: freewheel clicks when coasting, chain whirr when pedalling.
-    const coasting = ground && !bike.pedalling && v > 1;
+    const pedals = !this.engineDef;
+    const coasting = pedals && ground && !bike.pedalling && v > 1;
     this.set(this.hubOsc.frequency, Math.max(6, Math.min(140, v * 6)), 0.05);
     this.set(this.hubGain.gain, coasting ? 0.035 + sp * 0.02 : 0, 0.05);
-    this.set(this.chain.gain.gain, on && bike.pedalling ? 0.05 + sp * 0.03 : 0, 0.05);
+    this.set(this.chain.gain.gain, pedals && on && bike.pedalling ? 0.05 + sp * 0.03 : 0, 0.05);
+    this.updateEngine(dt, on ? bike : null);
+
+    // Crowd murmur (env.crowd: 0 = nobody about, 1 = right beside a crowd).
+    const crowd = env.active ? env.crowd ?? 0 : 0;
+    this.set(this.crowd.gain.gain, crowd * 0.09, 0.3);
+    this.set(this.crowd2.gain.gain, crowd * 0.12, 0.3);
+    this.set(this.crowd.filter.frequency, 800 + Math.random() * 300, 0.15);
 
     // Brakes and drifts.
     this.set(this.squealGain.gain, ground && bike.braking && v > 4 ? 0.025 + sp * 0.02 : 0, 0.04);
@@ -211,7 +269,48 @@ export class AudioEngine {
     this.music.setEnergy(env.active ? 0.6 + Math.min(0.4, v / 60) : 0.35);
   }
 
+  /** Engine pitch follows speed through the gears; the throttle opens it up. */
+  updateEngine(dt, bike) {
+    const e = this.engineDef;
+    if (!e) {
+      this.set(this.engGain.gain, 0, 0.1);
+      return;
+    }
+    let target = 0.05; // idle
+    let throttle = 0;
+    if (bike) {
+      throttle = bike.pedalling ? 1 : 0;
+      const gs = bike.stats.topSpeed / e.gears;
+      const gear = Math.min(e.gears - 1, Math.floor(bike.speed / gs));
+      const frac = (bike.speed - gear * gs) / gs;
+      target = gear === 0 ? 0.1 + frac * 0.85 : 0.45 + frac * 0.55;
+      if (bike.airborne) target = throttle ? 1 : 0.35; // free-revving in the air
+    }
+    // Revs rise fast, fall slower (and snap down on a gear change).
+    this.rpm += (target - this.rpm) * (1 - Math.exp(-(target > this.rpm ? 9 : 5) * dt));
+    const f = e.idle + (e.redline - e.idle) * this.rpm;
+    this.set(this.engOsc.frequency, f, 0.03);
+    this.set(this.engSub.frequency, f / 2, 0.03);
+    this.set(this.engLfo.frequency, f / 2, 0.03);
+    this.set(this.engFilter.frequency, (300 + this.rpm * 1500 + throttle * 600) * e.bright, 0.05);
+    this.set(this.engGain.gain, bike ? e.level * (0.45 + throttle * 0.55) : 0, 0.08);
+  }
+
   // ------------------------------------------------------------------ one-shots
+
+  /** Spectators cheering: swelling crowd noise plus a couple of whistles. */
+  cheer(level = 1) {
+    if (!this.ctx) return;
+    const L = Math.min(1, level);
+    for (const [freq, q] of [[600, 1], [1300, 1.2], [2600, 1.5]]) {
+      this.burst({ type: 'bandpass', freq, q, peak: 0.22 * L, attack: 0.18, decay: 1.6, buffer: this.white });
+    }
+    const whistles = 1 + Math.floor(Math.random() * 2 * L + 0.5);
+    for (let i = 0; i < whistles; i++) {
+      const f = 1900 + Math.random() * 700;
+      this.tone({ freq: f, slideTo: f * 1.35, type: 'sine', peak: 0.05 * L, attack: 0.03, decay: 0.35, delay: 0.1 + i * 0.35 + Math.random() * 0.2 });
+    }
+  }
 
   env(gainNode, t, attack, peak, decay) {
     gainNode.gain.setValueAtTime(0.0001, t);

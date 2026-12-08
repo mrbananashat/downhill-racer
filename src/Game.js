@@ -5,7 +5,7 @@ import { AudioEngine } from './audio/AudioEngine.js';
 import { createRenderer, ResolutionScaler } from './core/Renderer.js';
 import { Input } from './core/Input.js';
 import { World } from './world/World.js';
-import { BikeModel, HALF_WHEELBASE } from './bike/BikeModel.js';
+import { createVehicleModel } from './vehicles/index.js';
 import { BikeController } from './bike/BikeController.js';
 import { ChaseCamera } from './camera/ChaseCamera.js';
 import { Dust } from './effects/Dust.js';
@@ -14,7 +14,7 @@ import { Score, FINISH_BONUS } from './gameplay/Score.js';
 import { scoreLanding } from './gameplay/Tricks.js';
 import { NearMiss } from './gameplay/NearMiss.js';
 import { Save } from './gameplay/Save.js';
-import { computeStats, outfitById } from './gameplay/Catalog.js';
+import { computeStats, outfitById, vehicleType, typeId } from './gameplay/Catalog.js';
 import { Garage } from './ui/Garage.js';
 import { Settings } from './ui/Settings.js';
 import { clamp, wrapAngle } from './utils/math.js';
@@ -238,13 +238,14 @@ export class Game {
     this.modelKey = key;
     const o = outfitById(outfitId);
     this.bikeModel?.dispose();
-    this.bikeModel = new BikeModel({
+    this.bikeModel = createVehicleModel(bikeId, {
       ...this.save.paint(bikeId),
       jersey: o.jersey,
       jerseyAccent: o.jerseyAccent,
       pants: o.pants,
       helmet: o.helmet,
     });
+    this.bike.setVehicle(vehicleType(bikeId)); // camera framing for previews too
     this.scene.add(this.bikeModel.root);
     this.bikeModel.update(0, this.bike);
   }
@@ -254,6 +255,8 @@ export class Game {
     const d = this.save.data;
     this.buildBikeModel(d.bike, d.outfit);
     this.bike.setStats(computeStats(d.bike, d.upgrades));
+    this.bike.setVehicle(vehicleType(d.bike));
+    this.audio?.setVehicle(typeId(d.bike));
   }
 
   applySettings() {
@@ -334,6 +337,8 @@ export class Game {
     this.score.bank();
     this.score.addBonus(FINISH_BONUS);
     this.ui.toast('Finish!', 'big', `+${FINISH_BONUS.toLocaleString()} finish bonus`, 1.6);
+    this.world.crowd.cheer();
+    this.audio.cheer(1);
     this.endRun(true);
   }
 
@@ -440,7 +445,7 @@ export class Game {
       });
     }
     const live = this.state === 'playing' || this.state === 'finished' || this.state === 'countdown';
-    this.audio.update(dt, bike, { active: live, surface: this.surface() });
+    this.audio.update(dt, bike, { active: live, surface: this.surface(), crowd: live ? this.world.crowd.nearness(bike.pos) : 0 });
 
     // Resolution changes must happen before rendering, or a blank frame flashes.
     this.scaler.update(dt);
@@ -500,6 +505,12 @@ export class Game {
         this.stats.maxAir = Math.max(this.stats.maxAir, e.airTime);
         const trick = scoreLanding(e);
         if (trick) this.score.trick(trick);
+        // Spectators nearby go wild for a trick or big air.
+        const fans = this.world.crowd.nearness(this.bike.pos);
+        if ((trick || e.airTime > 1.1) && fans > 0.1) {
+          this.world.crowd.cheer();
+          this.audio.cheer(fans * (e.quality === 'clean' ? 1 : 0.6));
+        }
       }
       const p = this.bike.pos;
       this.dust.emit(p, this.tmp.set(0, 0.6, 0), Math.min(40, 8 + e.impact * 4), 1.4, 0.9, 1.4);
@@ -518,16 +529,22 @@ export class Game {
     let rate = bike.speed * 0.9;
     if (bike.braking) rate *= 2.5;
     if (bike.drifting) rate *= 4;
+    if (bike.vehicle.engine && bike.pedalling) rate *= 1.8; // engines throw roost
     this.dustAcc = (this.dustAcc || 0) + rate * dt;
     const count = Math.floor(this.dustAcc);
     if (count <= 0) return;
     this.dustAcc -= count;
     const fx = Math.sin(bike.yaw);
     const fz = Math.cos(bike.yaw);
-    const origin = this.tmp.set(bike.pos.x - fx * HALF_WHEELBASE, bike.pos.y + 0.05, bike.pos.z - fz * HALF_WHEELBASE);
+    const hw = bike.vehicle.halfWheelbase;
     const side = bike.drifting ? -bike.steer * 3 : 0;
     const vel = new THREE.Vector3(-fx * bike.speed * 0.15 - fz * side, 0.5, -fz * bike.speed * 0.15 + fx * side);
-    this.dust.emit(origin, vel, count, 0.3, bike.drifting ? 0.9 : 0.55, 1.1);
+    // One rear tyre on a bike, two on a 4x4.
+    const tyres = bike.vehicle.halfTrack ? [-bike.vehicle.halfTrack, bike.vehicle.halfTrack] : [0];
+    for (const t of tyres) {
+      const origin = this.tmp.set(bike.pos.x - fx * hw + fz * t, bike.pos.y + 0.05, bike.pos.z - fz * hw - fx * t);
+      this.dust.emit(origin, vel, Math.ceil(count / tyres.length), 0.3, bike.drifting ? 0.9 : 0.55, 1.1);
+    }
   }
 
   onResize() {

@@ -19,7 +19,7 @@ const CRANK = 0.165;
 const PEDAL_X = 0.14;
 
 /** Cylinder between two points. */
-function tube(a, b, r, mat, seg = 10) {
+export function tube(a, b, r, mat, seg = 10) {
   const dir = new THREE.Vector3().subVectors(b, a);
   const len = dir.length();
   const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, seg), mat);
@@ -81,7 +81,7 @@ function makeWheel(m) {
 }
 
 /** Front number plate texture. */
-function plateTexture(number, color) {
+export function plateTexture(number, color) {
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const g = c.getContext('2d');
