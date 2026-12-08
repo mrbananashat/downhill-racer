@@ -34,6 +34,10 @@ export class Input {
         this.emit('restart');
         return;
       }
+      if (e.code === 'KeyC' && !e.repeat) {
+        this.emit('camera');
+        return;
+      }
       const a = KEYMAP[e.code];
       if (!a) return;
       e.preventDefault();

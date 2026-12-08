@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS = {
   master: 'high', // volumes: 'off' | 'low' | 'med' | 'high'
   music: 'med',
   sfx: 'high',
+  camera: 'chase', // see CAMERA_MODES in camera/ChaseCamera.js
 };
 
 function defaults() {

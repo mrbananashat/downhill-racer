@@ -63,12 +63,22 @@ export class UI {
     click('btn-again', h.restart);
     click('btn-results-menu', h.menu);
     click('btn-hud-pause', h.pause);
+    click('btn-hud-camera', h.camera);
     click('btn-garage', h.garage);
     click('btn-settings', h.settings);
     click('btn-pause-settings', h.settings);
     click('trail-prev', () => h.trail(-1));
     click('trail-next', () => h.trail(1));
     for (const b of document.querySelectorAll('#season-row button')) b.addEventListener('click', () => h.season(b.dataset.season));
+  }
+
+  /** Briefly shows the name of the camera view you switched to. */
+  cameraName(name) {
+    const el = $('hud-camera-name');
+    el.textContent = name;
+    el.classList.remove('show');
+    void el.offsetWidth; // restart the fade animation
+    el.classList.add('show');
   }
 
   setLoading(progress, label) {

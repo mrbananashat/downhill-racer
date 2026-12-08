@@ -38,6 +38,10 @@
           <div class="speed-unit" id="hud-unit">km/h</div>
         </div>
         <button class="hud-pause" id="btn-hud-pause" aria-label="Pause">II</button>
+        <button class="hud-pause hud-camera" id="btn-hud-camera" aria-label="Switch camera">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+        </button>
+        <div class="hud-camera-name" id="hud-camera-name"></div>
         <div id="countdown"></div>
         <div id="toasts"></div>
       </div>
@@ -93,12 +97,12 @@
             <button id="btn-settings" class="btn" disabled>Settings</button>
           </div>
           <div class="controls-help">
-            <div><kbd>W</kbd> / <kbd>↑</kbd> Pedal</div>
+            <div><kbd>W</kbd> / <kbd>↑</kbd> Pedal / throttle</div>
             <div><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd> Steer · spin in the air</div>
             <div><kbd>S</kbd> / <kbd>↓</kbd> Brake</div>
             <div><kbd>Space</kbd> Bunny hop</div>
             <div><kbd>Shift</kbd> + steer Drift</div>
-            <div><kbd>Esc</kbd> Pause · <kbd>R</kbd> Restart</div>
+            <div><kbd>Esc</kbd> Pause · <kbd>R</kbd> Restart · <kbd>C</kbd> Camera</div>
             <div class="help-head">In the air</div>
             <div><kbd>A</kbd><kbd>D</kbd> Spin · <kbd>W</kbd><kbd>S</kbd> Front / back flip</div>
             <div><kbd>Shift</kbd> Superman · <kbd>Space</kbd> No Hander — let go before landing!</div>

@@ -1,4 +1,5 @@
 // Settings screen: every option applies immediately and is saved.
+import { CAMERA_MODES } from '../camera/ChaseCamera.js';
 
 const VOL = [['off', 'Off'], ['low', 'Low'], ['med', 'Med'], ['high', 'High']];
 
@@ -16,6 +17,12 @@ const ROWS = [
     options: [['auto', 'Adaptive'], ['full', 'Always sharp']],
   },
   { key: 'fov', label: 'Field of view', options: [['normal', 'Normal'], ['wide', 'Wide']] },
+  {
+    key: 'camera',
+    label: 'Camera',
+    hint: 'Press C (or the camera button) while riding to switch',
+    options: CAMERA_MODES.map((m) => [m.id, m.name.replace(' cam', '')]),
+  },
   { key: 'shake', label: 'Camera shake', options: [[true, 'On'], [false, 'Off']] },
   { key: 'units', label: 'Speed units', options: [['kmh', 'km/h'], ['mph', 'mph']] },
   { key: 'master', label: 'Master volume', options: VOL },

@@ -6,6 +6,7 @@ import { createRenderer, ResolutionScaler } from './core/Renderer.js';
 import { Input } from './core/Input.js';
 import { World } from './world/World.js';
 import { createVehicleModel } from './vehicles/index.js';
+import { CAMERA_MODES } from './camera/ChaseCamera.js';
 import { BikeController } from './bike/BikeController.js';
 import { ChaseCamera } from './camera/ChaseCamera.js';
 import { Dust } from './effects/Dust.js';
@@ -75,6 +76,7 @@ export class Game {
       else if (this.overlay === 'settings') this.closeSettings();
       else this.togglePause();
     });
+    this.input.on('camera', () => this.nextCamera());
     this.input.on('restart', () => {
       if (this.state === 'playing' || this.state === 'paused' || this.state === 'finished' || this.state === 'countdown') this.startRun();
     });
@@ -84,6 +86,7 @@ export class Game {
       restart: () => this.startRun(),
       menu: () => this.toMenu(),
       pause: () => this.togglePause(),
+      camera: () => this.nextCamera(),
       garage: () => this.openGarage(),
       settings: () => this.openSettings(),
       trail: (dir) => this.changeTrail(dir),
@@ -270,8 +273,20 @@ export class Game {
     this.world.lighting.setShadowSize(preset.shadowMapSize);
     this.chase.shakeScale = s.shake ? 1 : 0;
     this.chase.fovBoost = s.fov === 'wide' ? 8 : 0;
+    if (this.chase.mode !== s.camera) this.chase.setMode(s.camera);
     this.ui.setUnits(s.units);
     this.audio.setLevels({ master: VOLUME[s.master] ?? 1, music: VOLUME[s.music] ?? 0.6, sfx: VOLUME[s.sfx] ?? 1 });
+  }
+
+  /** Switches to the next camera view (while riding) and remembers it. */
+  nextCamera() {
+    if (!['playing', 'countdown', 'finished'].includes(this.state)) return;
+    const i = CAMERA_MODES.findIndex((m) => m.id === this.chase.mode);
+    const next = CAMERA_MODES[(i + 1) % CAMERA_MODES.length];
+    this.save.setSetting('camera', next.id);
+    this.chase.setMode(next.id);
+    this.ui.cameraName(next.name);
+    this.audio.ui('select');
   }
 
   openGarage() {
@@ -410,6 +425,7 @@ export class Game {
     switch (this.state) {
       case 'menu':
         this.bikeModel.update(dt, bike);
+        this.bikeModel.rider.head.visible = true; // (hidden in helmet cam)
         this.chase.orbit(dt, bike);
         break;
 
@@ -425,6 +441,7 @@ export class Game {
         if (this.countdownTime <= 0) this.state = 'playing';
         this.input.controls(); // discard input during the countdown
         this.bikeModel.update(dt, bike);
+        this.chase.setView(this.bikeModel);
         this.chase.update(dt, bike);
         break;
       }
@@ -433,6 +450,7 @@ export class Game {
       case 'finished':
         this.simulate(dt);
         this.bikeModel.update(dt, bike);
+        this.chase.setView(this.bikeModel);
         this.chase.update(dt, bike);
         break;
 

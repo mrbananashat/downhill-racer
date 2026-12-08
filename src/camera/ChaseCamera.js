@@ -2,8 +2,30 @@ import * as THREE from 'three';
 import { clamp, damp, lerpAngle } from '../utils/math.js';
 
 /**
- * Third-person follow camera.
- *  - Sits behind and above the rider, smoothly following.
+ * Camera views you can cycle through while riding (C key / camera button).
+ *   chase   – behind and above (the default)
+ *   far     – high chase: further back and up, shows more of the trail
+ *   helmet  – first person, from the rider's (or driver's) eyes
+ *   bar     – low on the handlebars / bonnet, looking ahead
+ *   side    – tracks alongside the rider
+ *   tv      – fixed trackside cameras that cut as you pass, like a broadcast
+ */
+export const CAMERA_MODES = [
+  { id: 'chase', name: 'Chase cam' },
+  { id: 'far', name: 'High chase' },
+  { id: 'helmet', name: 'Helmet cam' },
+  { id: 'bar', name: 'Bar cam' },
+  { id: 'side', name: 'Side cam' },
+  { id: 'tv', name: 'TV cam' },
+];
+
+const _v = new THREE.Vector3();
+const _up = new THREE.Vector3();
+const UP = new THREE.Vector3(0, 1, 0);
+
+/**
+ * Follow camera.
+ *  - Chase views sit behind and above the rider, smoothly following.
  *  - Leans its heading towards the trail ahead so you never lose the line.
  *  - Pulls back and widens FOV with speed; rises during jumps.
  *  - Shakes on landings and crashes ("trauma" model).
@@ -25,6 +47,25 @@ export class ChaseCamera {
     this.shakeScale = 1; // 0 turns camera shake off (Settings)
     this.fovBoost = 0; // extra degrees for the "wide" field of view setting
     this._target = new THREE.Vector3();
+    this.mode = 'chase';
+    // Set each frame by the game from the 3D model (for on-board views).
+    this.view = { eye: new THREE.Vector3(), quat: new THREE.Quaternion() };
+    this.smoothQuat = new THREE.Quaternion();
+    this.tv = { i: -1, side: 1, pos: new THREE.Vector3() };
+  }
+
+  setMode(id) {
+    this.mode = CAMERA_MODES.some((m) => m.id === id) ? id : 'chase';
+    this.tv.i = -1; // pick a fresh trackside camera
+    this.cut = true; // jump straight to the new view
+  }
+
+  /** Copies the rider's eye position and the vehicle's orientation from its model. */
+  setView(model) {
+    model.rider.head.getWorldPosition(this.view.eye);
+    model.root.getWorldQuaternion(this.view.quat);
+    // Don't see the inside of your own helmet.
+    model.rider.head.visible = this.mode !== 'helmet';
   }
 
   /** Track heading a little way ahead of the rider. */
@@ -58,6 +99,25 @@ export class ChaseCamera {
 
   update(dt, bike, instant = false) {
     this.time += dt;
+    if (this.cut) {
+      instant = true;
+      this.cut = false;
+    }
+    this.camera.up.copy(UP);
+    switch (this.mode) {
+      case 'helmet':
+      case 'bar':
+        return this.updateOnboard(dt, bike, instant);
+      case 'side':
+        return this.updateSide(dt, bike, instant);
+      case 'tv':
+        return this.updateTV(dt, bike, instant);
+      default:
+        return this.updateChase(dt, bike, instant, this.mode === 'far');
+    }
+  }
+
+  updateChase(dt, bike, instant, far) {
     const speed = bike.speed;
 
     // Heading: mostly the bike's travel direction, nudged towards the trail ahead.
@@ -68,8 +128,8 @@ export class ChaseCamera {
 
     this.air = instant ? 0 : damp(this.air, bike.airborne ? 1 : 0, bike.airborne ? 2.5 : 4, dt);
     const k = bike.vehicle?.camera ?? 1; // bigger vehicles: camera further back
-    const dist = (4.4 + speed * 0.07 + this.air * 1.4) * k;
-    const height = (1.85 + speed * 0.018 + this.air * 1.1) * Math.sqrt(k);
+    const dist = (4.4 + speed * 0.07 + this.air * 1.4) * k * (far ? 1.9 : 1);
+    const height = (1.85 + speed * 0.018 + this.air * 1.1) * Math.sqrt(k) * (far ? 2.6 : 1);
 
     const t = this._target.set(bike.pos.x - fx * dist, bike.pos.y + height, bike.pos.z - fz * dist);
     if (instant) {
@@ -102,12 +162,101 @@ export class ChaseCamera {
     this.camera.rotateZ(-bike.lean * 0.12);
 
     // Speed sensation through field of view.
-    const fovTarget = clamp(62 + speed * 0.5 + this.air * 5, 60, 84) + this.fovBoost;
-    this.fov = instant ? fovTarget : damp(this.fov, fovTarget, 3, dt);
+    this.setFov(clamp(62 + speed * 0.5 + this.air * 5, 60, 84) + this.fovBoost, dt, instant);
+  }
+
+  setFov(target, dt, instant, rate = 3) {
+    this.fov = instant ? target : damp(this.fov, target, rate, dt);
     if (Math.abs(this.camera.fov - this.fov) > 0.01) {
       this.camera.fov = this.fov;
       this.camera.updateProjectionMatrix();
     }
+  }
+
+  /** Small shake offset, scaled down for on-board views. */
+  shakeOffset(scale, dt) {
+    this.trauma = Math.max(0, this.trauma - dt * 1.5);
+    const s = this.trauma * this.trauma * 0.28 * scale;
+    const n = this.time * 37;
+    return _v.set(Math.sin(n * 1.3) * s, Math.sin(n * 1.7 + 1) * s, Math.sin(n * 1.1 + 2) * s);
+  }
+
+  /**
+   * Helmet and bar cams ride along with the vehicle: they turn, flip and
+   * lean with it (smoothed a little so suspension chatter isn't sickening).
+   */
+  updateOnboard(dt, bike, instant) {
+    const v = this.view;
+    const sq = this.smoothQuat;
+    if (instant) sq.copy(v.quat);
+    else sq.slerp(v.quat, 1 - Math.exp(-18 * dt));
+    const fwd = this._target.set(0, 0, 1).applyQuaternion(sq);
+    const camUp = _up.set(0, 1, 0).applyQuaternion(sq);
+    const cam = this.camera;
+    if (this.mode === 'helmet') {
+      cam.position.copy(v.eye).addScaledVector(fwd, 0.16).addScaledVector(camUp, 0.04);
+    } else {
+      const o = bike.vehicle.barCam;
+      cam.position.set(o[0], o[1], o[2]).applyQuaternion(sq).add(bike.pos);
+    }
+    cam.position.add(this.shakeOffset(0.35, dt));
+    cam.up.copy(camUp);
+    // Look ahead and slightly down at the trail.
+    const look = this.look.copy(cam.position).addScaledVector(fwd, 10).addScaledVector(camUp, this.mode === 'helmet' ? -1.6 : -1.0);
+    cam.lookAt(look);
+    this.pos.copy(cam.position);
+    this.setFov(clamp(74 + bike.speed * 0.35, 74, 90) + this.fovBoost, dt, instant);
+  }
+
+  /** Tracks alongside the rider, a little ahead, from the right of the trail. */
+  updateSide(dt, bike, instant) {
+    const T = this.world.track;
+    const i = Math.min(T.count - 1, bike.trackIndex + 2);
+    const k = bike.vehicle?.camera ?? 1;
+    const t = this._target.set(
+      bike.pos.x + T.rightX(i) * 6.5 * k + T.tx[i] * 2.5,
+      0,
+      bike.pos.z + T.rightZ(i) * 6.5 * k + T.tz[i] * 2.5
+    );
+    t.y = Math.max(bike.pos.y + 1.6, this.world.groundHeight(t.x, t.z) + 1.2);
+    if (instant) this.pos.copy(t);
+    else this.pos.lerp(t, 1 - Math.exp(-8 * dt));
+    const ground = this.world.groundHeight(this.pos.x, this.pos.z) + 0.9;
+    if (this.pos.y < ground) this.pos.y = ground;
+    this.camera.position.copy(this.pos).add(this.shakeOffset(0.6, dt));
+    this.look.set(bike.pos.x, bike.pos.y + 0.9, bike.pos.z);
+    this.camera.lookAt(this.look);
+    this.setFov(55 + this.fovBoost, dt, instant);
+  }
+
+  /**
+   * Broadcast-style trackside cameras: one stands beside the trail ahead of
+   * the rider, follows them past, then the view cuts to the next one.
+   */
+  updateTV(dt, bike, instant) {
+    const T = this.world.track;
+    const tv = this.tv;
+    const per = (m) => Math.round(m / T.ds);
+    const passed = bike.trackIndex - tv.i > per(28);
+    const tooFar = tv.i - bike.trackIndex > per(130);
+    if (tv.i < 0 || passed || tooFar || bike.trackIndex < tv.i - per(200)) {
+      tv.i = Math.min(T.count - 1, bike.trackIndex + per(50 + Math.random() * 25));
+      tv.side = -tv.side;
+      const lat = T.halfWidth + 6 + Math.random() * 6;
+      const x = T.px[tv.i] + T.rightX(tv.i) * lat * tv.side;
+      const z = T.pz[tv.i] + T.rightZ(tv.i) * lat * tv.side;
+      tv.pos.set(x, this.world.groundHeight(x, z) + 2.4 + Math.random() * 2.5, z);
+      instant = true;
+    }
+    this.camera.position.copy(tv.pos).add(this.shakeOffset(0.3, dt));
+    const target = this._target.set(bike.pos.x, bike.pos.y + 0.8, bike.pos.z);
+    if (instant) this.look.copy(target);
+    else this.look.lerp(target, 1 - Math.exp(-6 * dt));
+    this.camera.lookAt(this.look);
+    // Zoom in on far-away riders so they stay a good size on screen.
+    const d = tv.pos.distanceTo(target);
+    this.setFov(clamp(1700 / Math.max(d, 1), 14, 55), dt, instant, 4);
+    this.pos.copy(tv.pos);
   }
 
   /** Slow cinematic orbit used behind the main menu. */

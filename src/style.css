@@ -207,6 +207,32 @@ body.touch .touch-help { display: block; }
 .combo-bar .fill { height: 100%; width: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transform-origin: left; }
 .hud-value { font-size: 26px; font-weight: 900; font-style: italic; font-variant-numeric: tabular-nums; }
 
+.hud-pause.hud-camera {
+  top: calc(max(16px, env(safe-area-inset-top)) + 54px);
+  display: grid;
+  place-items: center;
+}
+.hud-camera-name {
+  position: absolute;
+  top: calc(max(16px, env(safe-area-inset-top)) + 112px);
+  left: 50%;
+  margin-left: -100px;
+  width: 200px;
+  text-align: center;
+  font: 800 12px var(--font);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.6);
+  opacity: 0;
+  pointer-events: none;
+}
+.hud-camera-name.show { animation: cam-name 1.4s ease forwards; }
+@keyframes cam-name {
+  0% { opacity: 0; transform: translateY(-6px); }
+  15%, 70% { opacity: 1; transform: none; }
+  100% { opacity: 0; }
+}
 .hud-pause {
   position: absolute;
   top: max(16px, env(safe-area-inset-top));

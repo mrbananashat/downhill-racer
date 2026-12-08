@@ -13,11 +13,12 @@
  *   travel        – suspension travel (metres)
  *   bodyTricks    – Superman / No Hander possible (not from a driver's seat!)
  *   camera        – chase camera distance multiplier
+ *   barCam        – where the bar / bonnet camera sits (model space: x left, y up, z forward)
  */
 export const VEHICLE_TYPES = {
-  mtb: { name: 'Mountain bike', halfWheelbase: 0.63, lean: 0.55, engine: false, hitRadius: 0.35, hop: 4.6, clip: 0.55, travel: 0.19, bodyTricks: true, camera: 1 },
-  moto: { name: 'Dirt bike', halfWheelbase: 0.74, lean: 0.62, engine: true, hitRadius: 0.4, hop: 5.0, clip: 0.65, travel: 0.28, bodyTricks: true, camera: 1.12 },
-  truck: { name: '4x4', halfWheelbase: 1.35, halfTrack: 0.86, lean: -0.07, engine: true, hitRadius: 0.95, hop: 4.2, clip: 0.85, travel: 0.3, bodyTricks: false, camera: 1.38 },
+  mtb: { name: 'Mountain bike', halfWheelbase: 0.63, lean: 0.55, engine: false, hitRadius: 0.35, hop: 4.6, clip: 0.55, travel: 0.19, bodyTricks: true, camera: 1, barCam: [0, 1.22, 0.5] },
+  moto: { name: 'Dirt bike', halfWheelbase: 0.74, lean: 0.62, engine: true, hitRadius: 0.4, hop: 5.0, clip: 0.65, travel: 0.28, bodyTricks: true, camera: 1.12, barCam: [0, 1.3, 0.55] },
+  truck: { name: '4x4', halfWheelbase: 1.35, halfTrack: 0.86, lean: -0.07, engine: true, hitRadius: 0.95, hop: 4.2, clip: 0.85, travel: 0.3, bodyTricks: false, camera: 1.38, barCam: [0, 1.35, 1.75] },
 };
 
 /**
