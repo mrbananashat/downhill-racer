@@ -28,6 +28,8 @@ export class Input {
     this.handlers = {};
 
     window.addEventListener('keydown', (e) => {
+      // Typing in a text box (rider name, room code) isn't riding.
+      if (e.target.closest?.('input, textarea') && e.code !== 'Escape') return;
       if (e.code === 'Escape' || e.code === 'KeyP') {
         this.emit('pause');
         return;

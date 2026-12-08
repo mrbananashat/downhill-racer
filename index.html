@@ -43,6 +43,8 @@
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
         </button>
         <div class="hud-camera-name" id="hud-camera-name"></div>
+        <div class="hud-pos hidden" id="hud-pos"><small>POS</small><b id="hud-pos-n">1</b><small>/<span id="hud-pos-of">5</span></small></div>
+        <div class="hud-daily hidden" id="hud-daily"></div>
         <div id="countdown"></div>
         <div id="toasts"></div>
       </div>
@@ -85,6 +87,22 @@
             <div class="trail-best">Best score <span id="menu-best-score">—</span> · Best time <span id="menu-best-time">—</span></div>
             <div class="trail-best">Coins <span id="menu-coins">0</span></div>
           </div>
+          <label class="name-row" for="name-input">
+            <span>Rider name</span>
+            <input id="name-input" maxlength="14" autocomplete="off" spellcheck="false" placeholder="Your name" />
+            <span class="name-edit">✎</span>
+          </label>
+          <div class="daily-card" id="daily-card">
+            <div class="daily-head"><span class="daily-tag">Daily challenge</span><span class="daily-reward" id="daily-reward">+500 coins</span></div>
+            <div class="daily-goal" id="daily-goal">—</div>
+            <div class="daily-where" id="daily-where"></div>
+            <button class="btn daily-btn" id="btn-daily" disabled>Play daily</button>
+          </div>
+          <div class="mode-row" id="mode-row">
+            <button data-mode="score">Solo run</button>
+            <button data-mode="race">Race</button>
+            <button data-online class="online-btn">Online</button>
+          </div>
           <div class="season-row" id="season-row">
             <button data-season="spring">Spring</button>
             <button data-season="summer">Summer</button>
@@ -96,8 +114,9 @@
             <div class="loading-label" id="loading-label">Loading…</div>
           </div>
           <button id="btn-ride" class="btn primary" disabled>Ride</button>
-          <div class="menu-row">
+          <div class="menu-row three">
             <button id="btn-garage" class="btn" disabled>Garage</button>
+            <button id="btn-achievements" class="btn">Awards <span id="menu-ach">0/0</span></button>
             <button id="btn-settings" class="btn" disabled>Settings</button>
           </div>
           <div class="controls-help">
@@ -113,7 +132,7 @@
             <div><kbd>Q</kbd> Tailwhip · <kbd>E</kbd> Can Can (4x4: <kbd>Q</kbd><kbd>E</kbd> Barrel roll) — let go before landing!</div>
           </div>
           <div class="touch-help">
-            In the air: ◀ ▶ spin · PEDAL / BRAKE flip · DRIFT Superman · JUMP No Hander · WHIP Tailwhip · CAN CAN (4x4: ROLL buttons barrel roll). Chain tricks, drifts and near misses to build your combo — a crash ends the run.
+            In the air: ◀ ▶ spin · PEDAL / BRAKE flip · DRIFT Superman · JUMP No Hander · WHIP Tailwhip · CAN CAN (4x4: ROLL buttons barrel roll). Chain tricks, drifts and near misses to build your combo — a crash ends a solo run.
           </div>
         </div>
       </div>
@@ -135,6 +154,8 @@
           <div class="results-kicker" id="res-kicker">Run complete</div>
           <div class="results-score" id="res-score">0</div>
           <div class="results-pb" id="res-pb"></div>
+          <ol class="standings hidden" id="res-standings"></ol>
+          <div class="results-extra" id="res-extra"></div>
           <div class="results-grid">
             <div class="wide"><span>Best trick</span><b id="res-trick">—</b></div>
             <div><span>Distance</span><b id="res-dist">0 m</b></div>
@@ -145,6 +166,7 @@
             <div><span>Max air</span><b id="res-air">0.0 s</b></div>
             <div class="wide"><span>Coins earned</span><b id="res-coins">0</b><small id="res-coin-detail"></small></div>
           </div>
+          <div class="replay-row" id="res-replays"></div>
           <button id="btn-again" class="btn primary">Ride again</button>
           <button id="btn-results-menu" class="btn ghost">Main menu</button>
         </div>
@@ -169,6 +191,51 @@
           <h2>Settings</h2>
           <div class="settings-body"></div>
           <button class="btn primary" data-act="back">Done</button>
+        </div>
+      </div>
+
+      <!-- Instant replay overlay -->
+      <div id="replay-bar" class="hidden">
+        <div class="replay-badge"><span class="rec-dot"></span>REPLAY</div>
+        <div class="replay-title" id="replay-title"></div>
+        <button class="btn ghost replay-skip" id="btn-replay-skip">Skip ›</button>
+      </div>
+
+      <!-- Achievements (built by UI.renderAchievements) -->
+      <div id="achievements" class="overlay hidden">
+        <div class="menu-panel compact ach-panel">
+          <h2>Achievements</h2>
+          <div class="ach-count" id="ach-count"></div>
+          <div class="ach-list" id="ach-list"></div>
+          <button class="btn primary" id="btn-ach-back">Back</button>
+        </div>
+      </div>
+
+      <!-- Online room -->
+      <div id="lobby" class="overlay hidden">
+        <div class="menu-panel compact lobby-panel">
+          <h2>Online race</h2>
+          <div id="lobby-start">
+            <p class="lobby-note">Race your friends on their own phones or computers. One of you hosts and shares the room code.</p>
+            <button class="btn primary" id="btn-host">Host a room</button>
+            <div class="join-row">
+              <input id="join-code" maxlength="5" autocomplete="off" spellcheck="false" placeholder="CODE" />
+              <button class="btn" id="btn-join">Join</button>
+            </div>
+          </div>
+          <div id="lobby-room" class="hidden">
+            <div class="room-code"><small>Room code</small><b id="room-code">-----</b></div>
+            <div class="room-trail">
+              <button class="arrow" id="room-prev" aria-label="Previous trail">‹</button>
+              <span id="room-trail">—</span>
+              <button class="arrow" id="room-next" aria-label="Next trail">›</button>
+            </div>
+            <ul class="room-players" id="room-players"></ul>
+            <button class="btn primary" id="btn-room-start">Start race</button>
+          </div>
+          <div class="lobby-status" id="lobby-status"></div>
+          <button class="btn ghost" id="btn-lobby-back">Leave</button>
+          <p class="lobby-fine">Players are connected through the free PeerJS service; only your rider name and bike are shared.</p>
         </div>
       </div>
 

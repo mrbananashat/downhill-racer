@@ -33,6 +33,12 @@ function defaults() {
     settings: { ...DEFAULT_SETTINGS },
     trail: 'pine-hollow',
     season: 'summer',
+    mode: 'score', // 'score' (solo run) | 'race' (against computer riders)
+    name: 'Rider', // shown to rivals and online friends
+    achievements: {}, // id -> time unlocked
+    finishedTrails: [], // trail ids you've reached the finish of
+    finishedSeasons: [], // seasons you've finished a run in
+    daily: null, // date key of the last daily challenge completed
   };
 }
 
@@ -159,6 +165,14 @@ export class Save {
       }
     }
     return this.data.bestTime[trail] ?? null;
+  }
+
+  /** Remembers that you finished this trail in this season (for achievements). */
+  markFinished(trail, season) {
+    const d = this.data;
+    if (!d.finishedTrails.includes(trail)) d.finishedTrails.push(trail);
+    if (!d.finishedSeasons.includes(season)) d.finishedSeasons.push(season);
+    this.write();
   }
 
   /** Records a finished or crashed run. Returns which records were beaten. */

@@ -19,6 +19,13 @@ import { BIKES, computeStats, outfitById, vehicleType, typeId } from './gameplay
 import { Garage } from './ui/Garage.js';
 import { Settings } from './ui/Settings.js';
 import { clamp, wrapAngle } from './utils/math.js';
+import { Rivals, GRID } from './gameplay/Rivals.js';
+import { Recorder, makeProxy } from './gameplay/Replay.js';
+import { dailyChallenge, DAILY_REWARD } from './gameplay/Daily.js';
+import { Achievements, ACHIEVEMENTS } from './gameplay/Achievements.js';
+import { Falls, bump } from './gameplay/Falls.js';
+import { Net } from './net/Net.js';
+import { RemoteRiders, packState } from './net/RemoteRiders.js';
 
 const PHYSICS_STEP = 1 / 120;
 // Coins (earned at the end of every run, even a crash – no pickups on the trail).
@@ -26,11 +33,19 @@ const POINTS_PER_COIN = 25; // score → coins
 const METRES_PER_COIN = 10; // distance ridden → coins
 const FINISH_COINS = 150; // for reaching the finish line
 const BEST_COINS = 100; // for beating your best score on this trail
+const PLACE_COINS = [400, 250, 150, 75, 25]; // race finishing positions
+const RESPAWN_DELAY = 1.5; // race mode: seconds before you're back on the bike
+const TAKEDOWN_POINTS = 600; // knocking another rider off
+const NET_RATE = 1 / 15; // online: rider updates per second
 const VOLUME = { off: 0, low: 0.3, med: 0.6, high: 1 };
 
 /**
  * Top-level game: owns the renderer, world, bike and UI, and runs the
- * state machine: loading → menu → countdown → playing → finished.
+ * state machine: loading → menu → countdown → playing → finished (→ replay).
+ *
+ * Three modes: a solo score run (a crash ends it), a race against computer
+ * riders, and an online race against friends (in races a crash costs time,
+ * then you're back on the bike).
  */
 export class Game {
   constructor() {
@@ -51,6 +66,16 @@ export class Game {
     this.timer = new THREE.Timer();
     this.tmp = new THREE.Vector3();
     this.tmp2 = new THREE.Vector3();
+    this.recorder = new Recorder();
+    this.net = new Net(
+      (msg) => this.onNetMessage(msg),
+      (ev, info) => this.onNetEvent(ev, info)
+    );
+    this.achievements = new Achievements(this.save, (a) => {
+      this.ui.toast(`🏆 ${a.name}`, 'ach', `Achievement unlocked · +${a.coins} coins`, 2.4);
+      this.audio.ui('buy');
+      this.ui.setAchievementCount(this.achievements.count, ACHIEVEMENTS.length);
+    });
     window.addEventListener('resize', () => this.onResize());
   }
 
@@ -64,38 +89,61 @@ export class Game {
       const b = e.target.closest('button');
       if (!b || b.disabled) return;
       const back = b.dataset.act === 'back' || b.classList.contains('ghost');
-      this.audio.ui(back ? 'back' : b.closest('.swatches, .seg, .season-row') ? 'select' : 'click');
+      this.audio.ui(back ? 'back' : b.closest('.swatches, .seg, .season-row, .mode-row') ? 'select' : 'click');
     });
 
     await this.loadWorld(this.save.data.trail, this.save.data.season);
 
     this.input.bindTouch(document.getElementById('touch'));
     this.input.on('pause', () => {
-      // Esc backs out of the garage/settings first.
+      // Esc backs out of the garage/settings/achievements (or a replay) first.
       if (this.overlay === 'garage') this.closeGarage();
       else if (this.overlay === 'settings') this.closeSettings();
+      else if (this.overlay === 'achievements') this.closeAchievements();
+      else if (this.overlay === 'lobby') this.leaveRoom();
+      else if (this.state === 'replay') this.endReplay();
       else this.togglePause();
     });
     this.input.on('camera', () => this.nextCamera());
     this.input.on('restart', () => {
-      if (this.state === 'playing' || this.state === 'paused' || this.state === 'finished' || this.state === 'countdown') this.startRun();
+      if (this.runMode === 'online' && this.state !== 'menu') return; // no restarts mid online race
+      if (['playing', 'paused', 'finished', 'countdown', 'replay'].includes(this.state)) this.startRun();
     });
     this.ui.bind({
-      ride: () => this.startRun(),
+      ride: () => (this.runMode === 'online' && this.state !== 'menu' ? this.backToLobby() : this.startRun()),
       resume: () => this.togglePause(),
-      restart: () => this.startRun(),
-      menu: () => this.toMenu(),
+      restart: () => (this.runMode === 'online' ? this.backToLobby() : this.startRun()),
+      menu: () => (this.runMode === 'online' ? this.backToLobby() : this.toMenu()),
       pause: () => this.togglePause(),
       camera: () => this.nextCamera(),
       garage: () => this.openGarage(),
       settings: () => this.openSettings(),
       trail: (dir) => this.changeTrail(dir),
       season: (id) => this.changeSeason(id),
+      mode: (m) => this.setMode(m),
+      daily: () => this.playDaily(),
+      achievements: () => this.openAchievements(),
+      achievementsBack: () => this.closeAchievements(),
+      replay: (id) => this.startReplay(id),
+      replaySkip: () => this.endReplay(),
+      name: (n) => this.setName(n),
+      online: () => this.openLobby(),
+      host: () => this.hostRoom(),
+      join: (code) => this.joinRoom(code),
+      roomTrail: (dir) => this.changeTrail(dir),
+      roomStart: () => this.startOnline(),
+      lobbyBack: () => this.leaveRoom(),
     });
+    this.ui.setName(this.save.data.name);
+    this.ui.setMode(this.save.data.mode);
+    this.ui.setAchievementCount(this.achievements.count, ACHIEVEMENTS.length);
     this.garage = new Garage(document.getElementById('garage'), this.save, {
       preview: (bikeId, outfitId) => this.buildBikeModel(bikeId, outfitId),
       changed: () => this.ui.setRecords(this.records()),
-      purchased: () => this.audio.ui('buy'),
+      purchased: () => {
+        this.audio.ui('buy');
+        this.achievements.check({ event: 'garage' });
+      },
       close: () => this.closeGarage(),
     });
     this.settings = new Settings(document.getElementById('settings'), this.save, {
@@ -104,6 +152,7 @@ export class Game {
     });
 
     this.toMenu();
+    this.achievements.check({ event: 'coins' });
     this.renderer.setAnimationLoop(() => this.frame());
   }
 
@@ -125,6 +174,12 @@ export class Game {
     const trail = trailById(trailId);
     const season = seasonById(seasonId);
 
+    this.endReplay(true);
+    this.rivals?.dispose();
+    this.rivals = null;
+    this.falls?.clear();
+    this.remote?.dispose();
+    this.remote = null;
     const keep = [this.bikeModel?.root, this.dust?.points].filter(Boolean);
     this.world?.dispose(keep);
     const scene = new THREE.Scene();
@@ -134,6 +189,7 @@ export class Game {
     this.world = world;
     this.trail = trail;
     this.season = season;
+    this.falls = new Falls(scene, world.crowd.ground);
 
     if (!this.bike) {
       this.bike = new BikeController(world);
@@ -177,6 +233,7 @@ export class Game {
   }
 
   changeTrail(dir) {
+    if (this.overlay === 'lobby' && !this.net.isHost) return;
     if (this.state !== 'menu' && this.state !== 'loading') return;
     const ids = TRAILS.map((t) => t.id);
     const cur = this.pendingWorld?.[0] ?? this.save.data.trail ?? ids[0];
@@ -184,6 +241,10 @@ export class Game {
     this.save.setChoice('trail', next);
     this.ui.previewTrail(trailById(next), ids.indexOf(next));
     this.loadWorld(next, this.save.data.season);
+    if (this.net.isHost) {
+      this.net.sendRoster({ trail: next, season: this.save.data.season });
+      this.renderLobby();
+    }
   }
 
   changeSeason(id) {
@@ -224,6 +285,16 @@ export class Game {
   // ---------------------------------------------------------------- states
 
   toMenu() {
+    this.endReplay(true);
+    this.rivals?.dispose();
+    this.rivals = null;
+    this.remote?.dispose();
+    this.remote = null;
+    this.falls?.clear();
+    this.runMode = null;
+    this.ui.setPosition(null);
+    this.ui.setDailyHUD(null);
+    this.refreshDaily();
     this.state = 'menu';
     this.audio.setMusicMode('menu');
     this.overlay = null;
@@ -248,13 +319,8 @@ export class Game {
     this.modelKey = key;
     const o = outfitById(outfitId);
     this.bikeModel?.dispose();
-    this.bikeModel = createVehicleModel(bikeId, {
-      ...this.save.paint(bikeId),
-      jersey: o.jersey,
-      jerseyAccent: o.jerseyAccent,
-      pants: o.pants,
-      helmet: o.helmet,
-    });
+    this.bikeModel = createVehicleModel(bikeId, this.riderColors(bikeId, outfitId));
+    this.bikeModel.colors = this.riderColors(bikeId, outfitId);
     this.bike.setVehicle(vehicleType(bikeId)); // camera framing for previews too
     this.scene.add(this.bikeModel.root);
     this.bikeModel.update(0, this.bike);
@@ -264,6 +330,12 @@ export class Game {
    * The bike you actually ride. Some trails (the motocross track) only allow
    * certain vehicles: then it's your best one of that kind, or a loaner.
    */
+  /** Paint and kit colours for a bike + outfit (also sent to online players). */
+  riderColors(bikeId, outfitId = this.save.data.outfit) {
+    const o = outfitById(outfitId);
+    return { ...this.save.paint(bikeId), jersey: o.jersey, jerseyAccent: o.jerseyAccent, pants: o.pants, helmet: o.helmet };
+  }
+
   rideBike() {
     const d = this.save.data;
     const allowed = this.trail?.vehicles;
@@ -340,14 +412,60 @@ export class Game {
   }
 
   startRun() {
+    if (this.loading) return;
+    this.endReplay(true);
     const fromMenu = this.state === 'menu';
     this.overlay = null;
     this.applyLoadout();
     this.resetBike();
-    this.stats = { time: 0, topSpeed: 0, maxAir: 0 };
+    this.stats = { time: 0, topSpeed: 0, maxAir: 0, knocks: 0, crashes: 0, tricks: [] };
     this.score.reset();
     this.nearMiss.reset();
     this.world.crowd.reset(); // knocked-over fans get back up
+    this.falls.clear();
+    this.takedowns = 0;
+
+    // Race mode: computer riders on a start grid around you.
+    // Online: friends on the grid instead (slot order set by the host).
+    this.runMode = this.onlineRace ? 'online' : this.save.data.mode;
+    this.rivals?.dispose();
+    this.rivals = null;
+    this.raceClock = 0;
+    this.respawnTimer = 0;
+    this.finishedAt = null;
+    this.netTimer = 0;
+    if (this.runMode === 'online') {
+      const slot = Math.max(0, this.onlineRace.slots.indexOf(this.net.id));
+      const ahead = 6 - Math.floor(slot / 2) * 4;
+      this.bike.reset(Math.max(0, CONFIG.startIndex + ahead), 0, slot % 2 ? -1.3 : 1.3);
+      this.remote?.dispose();
+      this.remote = new RemoteRiders(this.scene, (r) => this.falls.fall(r.bike, r.model));
+      for (const p of this.net.players) if (p.id !== this.net.id) this.remote.add(p);
+    } else {
+      this.remote?.dispose();
+      this.remote = null;
+    }
+    if (this.runMode === 'race') {
+      const [ahead, lat] = GRID[0];
+      this.bike.reset(CONFIG.startIndex + ahead, 0, lat);
+      this.rivals = new Rivals(this.world, this.scene, {
+        count: this.quality.mobile ? 3 : 4,
+        type: typeId(this.rideBike().id),
+        stats: this.bike.stats,
+        startIndex: CONFIG.startIndex,
+        grip: this.bike.grip,
+        trailDrag: this.bike.trailDrag,
+      });
+      this.rivals.onCrash = (r) => this.falls.fall(r.bike, r.model);
+    }
+    this.ui.setPosition(this.racePlace(), this.opponents().length + 1);
+    this.recorder.reset([this.bike, ...this.opponents().map((r) => r.bike)]);
+
+    // Daily challenge: counts if you're on today's trail, season and mode.
+    const d = dailyChallenge();
+    this.dailyActive = d.trail.id === this.trail.id && d.season.id === this.season.id && d.mode === this.runMode ? d : null;
+    this.ui.setDailyHUD(this.dailyActive ? d.goal.text : null, this.save.data.daily === d.key);
+
     this.countdownTime = 3;
     this.lastCount = null;
     this.finishTimer = 0;
@@ -373,11 +491,52 @@ export class Game {
     }
   }
 
+  /** Everyone you're racing: computer rivals or online players ({ name, bike, finished, time }). */
+  opponents() {
+    return [...(this.rivals?.list ?? []), ...(this.remote?.list ?? [])];
+  }
+
+  /** Your place in the race right now (1 = leading). */
+  racePlace() {
+    if (this.runMode === 'score' || (!this.rivals && !this.remote)) return null;
+    const me = this.bike.trackIndex;
+    let place = 1;
+    for (const r of this.opponents()) {
+      if (r.finished) {
+        if (this.finishedAt == null || r.time < this.finishedAt) place++;
+      } else if (this.finishedAt == null && r.bike.trackIndex > me) place++;
+    }
+    return place;
+  }
+
+  /** Final race order. Rivals still riding get a time estimated from their pace. */
+  standings() {
+    const total = this.raceLength();
+    const ds = this.world.track.ds;
+    const rows = this.opponents().map((r) => {
+      let time = r.time;
+      if (time == null && r.bike.remote) return { name: r.name, time: null, riding: true }; // still racing
+      if (time == null) {
+        const left = Math.max(0, (this.world.finishIndex - r.bike.trackIndex) * ds);
+        const pace = Math.max(8, (total - left) / Math.max(1, this.raceClock));
+        time = this.raceClock + left / pace;
+      }
+      return { name: r.name, time };
+    });
+    rows.push({ name: this.save.data.name || 'You', time: this.finishedAt, you: true });
+    return rows.sort((a, b) => (a.time ?? Infinity) - (b.time ?? Infinity));
+  }
+
   /** Crossed the finish line: bank the combo and add the finish bonus. */
   finish() {
+    this.finishedAt = this.raceClock;
+    this.recorder.finish();
+    if (this.runMode === 'online') this.net.send({ type: 'finish', time: this.raceClock });
     this.score.bank();
     this.score.addBonus(FINISH_BONUS);
-    this.ui.toast('Finish!', 'big', `+${FINISH_BONUS.toLocaleString()} finish bonus`, 1.6);
+    const place = this.racePlace();
+    const title = place == null ? 'Finish!' : place === 1 ? 'You win!' : `Finished ${place}${['th', 'st', 'nd', 'rd'][place] ?? 'th'}`;
+    this.ui.toast(title, 'big', `+${FINISH_BONUS.toLocaleString()} finish bonus`, 1.6);
     this.world.crowd.cheer();
     this.audio.cheer(1);
     this.endRun(true);
@@ -395,6 +554,25 @@ export class Game {
     this.state = 'finished';
     this.finishTimer = 0;
     const score = this.score.total;
+    const place = finished ? this.racePlace() : null;
+    // Everything the daily challenge and achievements look at.
+    const run = {
+      finished,
+      score,
+      time: this.stats.time,
+      maxAir: this.stats.maxAir,
+      maxMultiplier: this.score.maxMultiplier,
+      tricks: this.stats.tricks,
+      nearMisses: this.score.counts.nearMisses,
+      knocks: this.stats.knocks,
+      crashes: this.stats.crashes,
+      takedowns: this.takedowns,
+      place,
+      trail: this.trail.id,
+      season: this.season.id,
+      mode: this.runMode,
+    };
+    if (finished) this.save.markFinished(this.trail.id, this.season.id);
     const prevBest = this.save.bestScore(this.trail.id);
     const rec = this.save.recordRun(this.trail.id, { score, time: this.stats.time, finished });
     const earned = {
@@ -402,9 +580,25 @@ export class Game {
       distance: Math.floor(this.progress() / METRES_PER_COIN),
       finish: finished ? FINISH_COINS : 0,
       best: rec.newScore && prevBest != null && score > 0 ? BEST_COINS : 0,
+      place: place != null ? PLACE_COINS[place - 1] ?? 0 : 0,
+      daily: 0,
     };
-    const coins = earned.score + earned.distance + earned.finish + earned.best;
+    // Daily challenge (once a day).
+    const extra = [];
+    const d = this.dailyActive;
+    if (d && d.goal.check(run)) {
+      if (this.save.data.daily !== d.key) {
+        earned.daily = DAILY_REWARD;
+        this.save.setChoice('daily', d.key);
+        this.ui.toast('Daily challenge complete!', 'ach', `+${DAILY_REWARD} coins`, 2.2);
+        this.achievements.check({ event: 'daily' });
+        extra.push('Daily challenge complete!');
+      } else extra.push('Daily challenge done again ✓');
+      this.ui.setDailyHUD(d.goal.text, true);
+    }
+    const coins = Object.values(earned).reduce((a, b) => a + b, 0);
     this.save.addCoins(coins);
+    this.achievements.check({ event: 'run', run });
     this.finalStats = {
       finished,
       score,
@@ -420,6 +614,8 @@ export class Game {
       bestScore: this.save.bestScore(this.trail.id),
       newBest: rec.newScore,
       newBestTime: rec.newTime,
+      place,
+      extra,
     };
   }
 
@@ -462,6 +658,9 @@ export class Game {
         }
         if (this.countdownTime <= 0) this.state = 'playing';
         this.input.controls(); // discard input during the countdown
+        this.rivals?.update(dt, 0, bike.trackIndex, this.camera);
+        this.remote?.update(dt, this.camera);
+        this.sendState(dt);
         this.bikeModel.update(dt, bike);
         this.chase.setView(this.bikeModel);
         this.chase.update(dt, bike);
@@ -471,18 +670,39 @@ export class Game {
       case 'playing':
       case 'finished':
         this.simulate(dt);
+        if (this.state === 'replay') break; // (a replay can't start mid-step, but be safe)
+        this.raceClock += dt;
+        this.rivals?.update(dt, this.raceClock, bike.trackIndex, this.camera);
+        this.remote?.update(dt, this.camera);
+        this.sendState(dt);
+        this.bumpRiders();
+        this.falls.update(dt);
+        if (this.state === 'playing' && this.racePlace() != null) this.ui.setPosition(this.racePlace(), this.opponents().length + 1);
+        this.recorder.record(dt);
+        this.world.crowd.clock = this.recorder.time;
+        this.falls.clock = this.recorder.time;
         this.bikeModel.update(dt, bike);
         this.chase.setView(this.bikeModel);
         this.chase.update(dt, bike);
         break;
 
+      case 'replay':
+        this.updateReplay(dt);
+        break;
+
       case 'paused':
       default:
+        // Online: other riders keep moving while you're paused.
+        if (this.state === 'paused') {
+          this.remote?.update(dt, this.camera);
+          this.sendState(dt);
+        }
         break;
     }
 
     if (this.state !== 'paused') {
-      this.world.update(dt, this.camera, this.tmp.copy(bike.pos).addScaledVector(this.forward(), 12));
+      const focus = this.state === 'replay' ? this.replay.proxies[0].pos : bike.pos;
+      this.world.update(dt, this.camera, this.tmp.copy(focus).addScaledVector(this.forward(), 12));
       this.dust.update(dt, this.renderer, this.camera);
     }
     if (this.state === 'playing' || this.state === 'finished' || this.state === 'countdown' || this.state === 'paused') {
@@ -496,8 +716,9 @@ export class Game {
         combo: { multiplier: sc.multiplier, pending: Math.round(sc.pending), chain: sc.chain, timer: sc.timer },
       });
     }
-    const live = this.state === 'playing' || this.state === 'finished' || this.state === 'countdown';
-    this.audio.update(dt, bike, { active: live, surface: this.surface(), crowd: live ? this.world.crowd.nearness(bike.pos) : 0 });
+    const live = ['playing', 'finished', 'countdown', 'replay'].includes(this.state);
+    const heard = this.state === 'replay' ? this.replay.proxies[0] : bike;
+    this.audio.update(dt, heard, { active: live, surface: this.surface(), crowd: live ? this.world.crowd.nearness(heard.pos) : 0 });
 
     // Resolution changes must happen before rendering, or a blank frame flashes.
     this.scaler.update(dt);
@@ -521,6 +742,10 @@ export class Game {
       controls = { steer: clamp(wrapAngle(bike.moveYaw - want) * 2, -1, 1), pedal: false, brake: true, drift: false, jump: false, trickA: false, trickB: false };
       this.finishTimer += dt;
       if (this.finishTimer > 2.2 && this.ui.el.results.classList.contains('hidden')) {
+        // Race order and replay clips are filled in when the results appear.
+        if (this.opponents().length) this.finalStats.standings = this.standings();
+        this.finalStats.online = this.runMode === 'online';
+        this.finalStats.clips = this.recorder.clips();
         this.ui.showResults(this.finalStats);
         this.audio.setMusicMode('results');
       }
@@ -530,7 +755,17 @@ export class Game {
     const h = dt / steps;
     for (let s = 0; s < steps; s++) {
       bike.update(h, controls);
+      this.rivals?.step(h, true);
       controls.jump = false;
+    }
+
+    // Races: after a crash you're put back on the trail.
+    if (this.runMode !== 'score' && bike.crashed && this.state === 'playing' && this.respawnTimer > 0) {
+      this.respawnTimer -= dt;
+      if (this.respawnTimer <= 0) {
+        bike.reset(Math.min(this.world.finishIndex - 1, bike.trackIndex + 1), 6);
+        bike.events.length = 0;
+      }
     }
 
     // Events first: a crash this frame must end the run before more scoring.
@@ -549,6 +784,7 @@ export class Game {
 
   handleEvent(e) {
     if (e.type === 'takeoff') {
+      this.recorder.takeOff();
       if (this.bike.speed > 8) this.audio.takeoff();
     } else if (e.type === 'land') {
       this.audio.land(e.impact, this.surface());
@@ -556,7 +792,12 @@ export class Game {
       if (this.state === 'playing') {
         this.stats.maxAir = Math.max(this.stats.maxAir, e.airTime);
         const trick = scoreLanding(e);
-        if (trick) this.score.trick(trick);
+        if (trick) {
+          this.score.trick(trick);
+          this.recorder.trick(trick);
+          this.stats.tricks.push(trick.name);
+          this.achievements.check({ event: 'trick', trick: { ...trick, airTime: e.airTime } });
+        }
         // Spectators nearby go wild for a trick or big air.
         const fans = this.world.crowd.nearness(this.bike.pos);
         if ((trick || e.airTime > 1.1) && fans > 0.1) {
@@ -571,13 +812,25 @@ export class Game {
       this.audio.land(6 + e.count * 2, 'dirt');
       this.audio.cheer(0.8);
       this.chase.addShake(0.35);
+      this.recorder.fans(e.count);
       if (this.state === 'playing') {
+        this.stats.knocks += e.count;
         this.score.lose();
         this.ui.toast(e.count > 1 ? `${e.count} fans down!` : 'Fan down!', 'bad', 'Combo lost · watch the crowd', 1.2);
       }
     } else if (e.type === 'crash') {
       this.audio.crash();
-      if (this.state === 'playing') this.wipeout(e.reason);
+      this.recorder.crash(e.reason);
+      if (this.state === 'playing') {
+        this.stats.crashes++;
+        this.falls.fall(this.bike, this.bikeModel);
+        if (this.runMode !== 'score') {
+          // Racing: lose the combo and some time, then carry on.
+          this.score.lose();
+          this.ui.toast(e.reason, 'bad', 'Back on the bike…', 1.4);
+          this.respawnTimer = RESPAWN_DELAY;
+        } else this.wipeout(e.reason);
+      }
       this.chase.addShake(0.85);
       this.dust.emit(this.bike.pos, this.tmp.set(0, 1, 0), 45, 1.5, 1.1, 1.6);
     }
@@ -606,6 +859,339 @@ export class Game {
       const origin = this.tmp.set(bike.pos.x - fx * hw + fz * t, bike.pos.y + 0.05, bike.pos.z - fz * hw - fx * t);
       this.dust.emit(origin, vel, Math.ceil(count / tyres.length), 0.3, bike.drifting ? 0.9 : 0.55, 1.1);
     }
+  }
+
+  // ---------------------------------------------------------------- riders bumping
+
+  /** Riders touching: push apart; a hard hit knocks the other rider off. */
+  bumpRiders() {
+    if (this.state !== 'playing') return;
+    const riders = [{ bike: this.bike, you: true }, ...(this.rivals?.list.map((r) => ({ bike: r.bike, ai: r })) ?? []), ...(this.remote?.list.map((r) => ({ bike: r.bike, remote: r })) ?? [])];
+    if (riders.length < 2) return;
+    bump(riders, (victim, rammer, speed) => {
+      const name = (x) => (x.you ? this.save.data.name || 'You' : (x.ai ?? x.remote).name);
+      if (victim.you) {
+        // You don't come off – just a big wobble and lost speed.
+        this.bike.speed *= 0.8;
+        this.bike.lean += (Math.random() - 0.5) * 0.4;
+        this.chase.addShake(0.3);
+        this.audio.land(8, 'dirt');
+        this.ui.toast(`Bumped by ${name(rammer)}!`, 'bad', '', 1);
+        return;
+      }
+      if (victim.remote) {
+        // Their screen makes them fall; until we hear back, don't count it again.
+        const now = performance.now();
+        if (!rammer.you || now < (victim.remote.bumpedAt ?? 0) + 2000) return;
+        victim.remote.bumpedAt = now;
+        this.net.send({ type: 'bump', to: victim.remote.id, speed });
+      } else victim.bike.crash(`Knocked off by ${name(rammer)}`);
+      if (rammer.you) {
+        this.takedowns++;
+        this.recorder.takedown(name(victim));
+        this.score.action(`Takedown`, TAKEDOWN_POINTS, `${name(victim)} is off!`, 'good');
+        this.chase.addShake(0.35);
+        this.audio.land(10, 'dirt');
+        this.achievements.check({ event: 'takedown', count: this.takedowns });
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------- online
+
+  /** What other players need to draw you. */
+  me() {
+    const ride = this.rideBike();
+    return { name: this.save.data.name || 'Rider', bike: ride.id, colors: this.riderColors(ride.id) };
+  }
+
+  setName(name) {
+    name = name.replace(/\s+/g, ' ').trim().slice(0, 14);
+    this.save.setChoice('name', name || 'Rider');
+    this.ui.setName(this.save.data.name);
+    this.net.updateMe(this.me());
+  }
+
+  openLobby() {
+    if (this.state !== 'menu') return;
+    this.overlay = 'lobby';
+    this.ui.screen('lobby');
+    this.renderLobby();
+  }
+
+  renderLobby(status) {
+    const n = this.net;
+    this.ui.renderLobby({
+      connected: n.active,
+      host: n.isHost,
+      code: n.code,
+      players: n.players.map((p, k) => ({ name: p.name, me: p.id === n.id, host: k === 0 })),
+      trail: trailById(n.room?.trail ?? this.save.data.trail).name,
+      season: seasonById(n.room?.season ?? this.save.data.season).name,
+      status,
+    });
+  }
+
+  async hostRoom() {
+    this.renderLobby('Opening a room…');
+    try {
+      await this.net.host(this.me());
+      this.net.sendRoster({ trail: this.trail.id, season: this.season.id });
+      this.renderLobby('Share the code with your friends.');
+    } catch (e) {
+      this.renderLobby(`Couldn't open a room: ${e.message ?? e.type ?? 'network error'}`);
+    }
+  }
+
+  async joinRoom(code) {
+    if (!/^[A-Z0-9]{5}$/i.test(code.trim())) return this.renderLobby('Room codes have 5 letters/numbers.');
+    this.renderLobby('Joining…');
+    try {
+      await this.net.join(code, this.me());
+      this.renderLobby('Joined! Waiting for the host to start.');
+    } catch (e) {
+      this.net.close();
+      this.renderLobby(e.message || "Couldn't join that room.");
+    }
+  }
+
+  leaveRoom() {
+    this.net.close();
+    this.onlineRace = null;
+    this.closeLobbyScreen();
+  }
+
+  closeLobbyScreen() {
+    this.overlay = null;
+    if (this.state !== 'menu') this.toMenu();
+    else this.ui.screen('menu');
+  }
+
+  /** Host: everyone to the start line. */
+  startOnline() {
+    if (!this.net.isHost || this.net.players.length < 2) return this.renderLobby('Wait for at least one friend to join.');
+    const msg = { type: 'start', trail: this.trail.id, season: this.season.id, slots: this.net.players.map((p) => p.id) };
+    this.net.send(msg);
+    this.prepareOnline(msg);
+  }
+
+  /** Load the race trail, then tell the host we're ready. */
+  async prepareOnline(msg) {
+    this.onlineRace = { slots: msg.slots, ready: new Set(), waiting: true };
+    if (this.state !== 'menu') this.toMenu();
+    this.overlay = 'lobby';
+    this.ui.screen('lobby');
+    this.renderLobby('Loading the trail…');
+    if (this.trail.id !== msg.trail || this.season.id !== msg.season) {
+      this.ui.previewTrail(trailById(msg.trail), TRAILS.findIndex((t) => t.id === msg.trail));
+      this.ui.previewSeason(msg.season);
+      await this.loadWorld(msg.trail, msg.season);
+      while (this.loading) await new Promise((r) => setTimeout(r, 100));
+    }
+    this.net.updateMe(this.me()); // the trail may change which bike you ride (MX)
+    if (this.net.isHost) this.playerReady(this.net.id);
+    else this.net.send({ type: 'ready' });
+    this.renderLobby('Waiting for everyone to load…');
+    // Don't wait forever for a slow friend.
+    if (this.net.isHost) setTimeout(() => this.onlineRace?.waiting && this.goOnline(), 15000);
+  }
+
+  playerReady(id) {
+    const R = this.onlineRace;
+    if (!R || !this.net.isHost) return;
+    R.ready.add(id);
+    if (this.net.players.every((p) => R.ready.has(p.id))) this.goOnline();
+  }
+
+  goOnline() {
+    if (!this.onlineRace?.waiting) return;
+    if (this.net.isHost) this.net.send({ type: 'go' });
+    this.onlineRace.waiting = false;
+    this.overlay = null;
+    this.startRun();
+  }
+
+  /** After an online race: back to the room screen. */
+  backToLobby() {
+    this.endReplay(true);
+    this.onlineRace = null;
+    this.runMode = null;
+    this.toMenu();
+    if (this.net.active) {
+      this.overlay = 'lobby';
+      this.ui.screen('lobby');
+      this.renderLobby(this.net.isHost ? 'Pick a trail and start the next race.' : 'Waiting for the host to start.');
+    }
+  }
+
+  /** Online: send my rider ~15 times a second. */
+  sendState(dt) {
+    if (this.runMode !== 'online' || !this.net.active) return;
+    this.netTimer -= dt;
+    if (this.netTimer > 0) return;
+    this.netTimer = NET_RATE;
+    this.net.send({ type: 'state', s: packState(this.bike) });
+  }
+
+  onNetMessage(msg) {
+    switch (msg.type) {
+      case 'start':
+        if (!this.net.isHost) this.prepareOnline(msg);
+        break;
+      case 'ready':
+        this.playerReady(msg.from);
+        break;
+      case 'go':
+        this.goOnline();
+        break;
+      case 'state':
+        this.remote?.state(msg.from, msg.s);
+        break;
+      case 'finish':
+        this.remote?.finish(msg.from, msg.time);
+        if (this.state === 'finished' && this.finalStats?.standings) {
+          this.finalStats.standings = this.standings();
+          this.ui.updateStandings?.(this.finalStats);
+        }
+        break;
+      case 'bump':
+        if (msg.to === this.net.id && this.state === 'playing' && !this.bike.crashed) {
+          const by = this.net.players.find((p) => p.id === msg.from)?.name ?? 'someone';
+          this.bike.crash(`Knocked off by ${by}`);
+        }
+        break;
+    }
+  }
+
+  onNetEvent(ev, info) {
+    if (ev === 'roster') {
+      // A guest sees the trail the host picked.
+      if (this.overlay === 'lobby') this.renderLobby();
+      for (const p of this.net.players) if (p.id !== this.net.id) this.remote?.add(p);
+    } else if (ev === 'player-left') {
+      this.remote?.remove(info.id);
+      this.ui.toast(`${info.name} left`, 'bad', '', 1.4);
+      if (this.overlay === 'lobby') this.renderLobby();
+      this.playerReady(null); // they might be the one we were waiting for
+    } else if (ev === 'left') {
+      this.ui.toast(info, 'bad', '', 2);
+      this.onlineRace = null;
+      if (this.state === 'menu' || this.overlay === 'lobby') this.renderLobby(info);
+    } else if (ev === 'error') {
+      if (this.overlay === 'lobby') this.renderLobby(`Network: ${info?.message ?? info?.type ?? 'error'}`);
+    }
+  }
+
+  // ---------------------------------------------------------------- modes, daily, achievements
+
+  setMode(mode) {
+    if (this.state !== 'menu' && this.state !== 'loading') return;
+    this.save.setChoice('mode', mode);
+    this.ui.setMode(mode);
+  }
+
+  refreshDaily() {
+    const d = dailyChallenge();
+    this.ui.setDaily({
+      goal: d.goal.text,
+      where: `${d.trail.name} · ${d.season.name}${d.mode === 'race' ? ' · Race' : ''}`,
+      done: this.save.data.daily === d.key,
+      reward: DAILY_REWARD,
+    });
+    document.getElementById('btn-daily').disabled = false;
+  }
+
+  /** Switches to today's trail, season and mode, then starts the run. */
+  async playDaily() {
+    if (this.state !== 'menu') return;
+    const d = dailyChallenge();
+    this.setMode(d.mode);
+    this.save.setChoice('trail', d.trail.id);
+    this.save.setChoice('season', d.season.id);
+    if (this.trail.id !== d.trail.id || this.season.id !== d.season.id) {
+      this.ui.previewTrail(d.trail, TRAILS.indexOf(d.trail));
+      this.ui.previewSeason(d.season.id);
+      await this.loadWorld(d.trail.id, d.season.id);
+    }
+    if (this.state === 'menu') this.startRun();
+  }
+
+  openAchievements() {
+    if (this.state !== 'menu') return;
+    this.overlay = 'achievements';
+    this.ui.renderAchievements((id) => this.achievements.has(id), this.save.data);
+    this.ui.screen('achievements');
+  }
+
+  closeAchievements() {
+    this.overlay = null;
+    this.ui.screen('menu');
+  }
+
+  // ---------------------------------------------------------------- instant replay
+
+  /** Plays back a highlight of the last run (from the results screen). */
+  startReplay(id) {
+    if (this.state !== 'finished') return;
+    const clip = this.recorder.clips().find((c) => c.id === id);
+    if (!clip) return;
+    const bikes = this.recorder.bikes;
+    this.replay = {
+      clip,
+      t: clip.start,
+      proxies: bikes.map(makeProxy),
+      models: [this.bikeModel, ...this.opponents().map((r) => r.model)],
+      camera: this.chase.mode,
+      instant: true,
+    };
+    // A camera beside the trail where the moment happens.
+    const key = clip.id === 'trick' ? (clip.slow[0] + clip.slow[1]) / 2 : clip.slow[0] + 0.5;
+    this.recorder.sample(key, this.replay.proxies);
+    const p = this.replay.proxies[0];
+    this.replay.spot = this.chase.replaySpot(p.pos, p.moveYaw);
+    this.state = 'replay';
+    this.world.crowd.replaying = true;
+    this.falls.replaying = true;
+    for (const r of this.opponents()) r.tag.visible = false;
+    this.ui.screen('replay');
+    this.ui.replayBar(clip.title);
+    this.audio.setMusicMode('ride');
+  }
+
+  updateReplay(dt) {
+    const R = this.replay;
+    const [s0, s1] = R.clip.slow;
+    const rate = R.t > s0 && R.t < s1 ? 0.35 : 1; // slow motion for the key moment
+    const step = dt * rate;
+    R.t += step;
+    this.recorder.sample(R.t, R.proxies);
+    R.proxies.forEach((p, k) => R.models[k]?.update(step, p));
+    this.world.crowd.replayAt(R.t);
+    this.falls.replayAt(R.t);
+    this.chase.replayShot(dt, R.spot, R.proxies[0], R.instant);
+    R.instant = false;
+    if (R.t >= R.clip.end) this.endReplay();
+  }
+
+  /** Back to the results (or `quiet`: just tidy up, e.g. when restarting). */
+  endReplay(quiet = false) {
+    if (!this.replay) return;
+    const R = this.replay;
+    this.replay = null;
+    this.world.crowd.replaying = false;
+    this.world.crowd.replayAt(Infinity);
+    this.falls.replaying = false;
+    this.falls.replayAt(Infinity);
+    this.chase.setMode(R.camera);
+    this.ui.replayBar(null);
+    if (quiet) return;
+    this.state = 'finished';
+    // Put the models back where the riders really are.
+    this.bikeModel.update(0, this.bike);
+    for (const r of this.rivals?.list ?? []) r.model.update(0, r.bike);
+    this.chase.snap(this.bike);
+    this.audio.setMusicMode('results');
+    this.ui.screen('results');
   }
 
   onResize() {

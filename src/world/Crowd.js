@@ -321,7 +321,7 @@ export class Crowd {
     if (p.down) return;
     p.down = true;
     this.stand(i, false);
-    const r = new Ragdoll(p, push, this.ground);
+    const r = new Ragdoll(p, push, this.ground, this.clock ?? 0);
     r.person = i;
     this.ragdolls.push(r);
     this.group.add(r.group);
@@ -333,6 +333,21 @@ export class Crowd {
     r.dispose();
     this.people[r.person].down = false;
     this.stand(r.person, true);
+  }
+
+  /**
+   * Replay: everyone knocked over is shown as they were at run time `t`
+   * (still standing if they hadn't been hit yet). Infinity = back to now.
+   */
+  replayAt(t) {
+    for (const r of this.ragdolls) {
+      const fallen = t >= r.born;
+      r.group.visible = fallen;
+      this.stand(r.person, !fallen);
+      if (!fallen) continue;
+      if (t === Infinity) r.showLatest();
+      else r.showAt(t - r.born);
+    }
   }
 
   /** New run: everyone gets back up. */
@@ -372,6 +387,6 @@ export class Crowd {
     this.cheerLevel = Math.max(0, this.cheerLevel - dt * 0.45);
     this.uniforms.uFocus.value.copy(focus);
     this.uniforms.uCheer.value = this.cheerLevel;
-    for (const r of this.ragdolls) r.update(dt);
+    if (!this.replaying) for (const r of this.ragdolls) r.update(dt);
   }
 }

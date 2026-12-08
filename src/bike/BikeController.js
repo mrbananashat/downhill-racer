@@ -55,10 +55,10 @@ export class BikeController {
     this.roll = 0; // 4x4s: sideways tilt of the ground under the wheels
   }
 
-  /** Places the bike on the trail at station `i`, facing downhill. */
-  reset(i, speed) {
+  /** Places the bike on the trail at station `i` (`lat` metres right of centre), facing downhill. */
+  reset(i, speed, lat = 0) {
     const T = this.world.track;
-    this.pos.set(T.px[i], 0, T.pz[i]);
+    this.pos.set(T.px[i] + T.rightX(i) * lat, 0, T.pz[i] + T.rightZ(i) * lat);
     this.yaw = this.moveYaw = T.yaw[i];
     this.speed = speed;
     this.vy = 0;

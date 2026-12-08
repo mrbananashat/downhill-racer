@@ -240,12 +240,17 @@ export class ChaseCamera {
     const passed = bike.trackIndex - tv.i > per(28);
     const tooFar = tv.i - bike.trackIndex > per(130);
     if (tv.i < 0 || passed || tooFar || bike.trackIndex < tv.i - per(200)) {
-      tv.i = Math.min(T.count - 1, bike.trackIndex + per(50 + Math.random() * 25));
-      tv.side = -tv.side;
-      const lat = T.halfWidth + 6 + Math.random() * 6;
-      const x = T.px[tv.i] + T.rightX(tv.i) * lat * tv.side;
-      const z = T.pz[tv.i] + T.rightZ(tv.i) * lat * tv.side;
-      tv.pos.set(x, this.world.groundHeight(x, z) + 2.4 + Math.random() * 2.5, z);
+      // Try a few spots and keep the first one with no trees in the way.
+      let tries = 0;
+      do {
+        const ahead = tries < 6 ? 50 + Math.random() * 25 : 35;
+        tv.i = Math.min(T.count - 1, bike.trackIndex + per(ahead));
+        tv.side = -tv.side;
+        const lat = tries < 6 ? T.halfWidth + 3 + Math.random() * (9 - tries) : T.halfWidth + 1.5;
+        const x = T.px[tv.i] + T.rightX(tv.i) * lat * tv.side;
+        const z = T.pz[tv.i] + T.rightZ(tv.i) * lat * tv.side;
+        tv.pos.set(x, this.world.groundHeight(x, z) + 2.4 + Math.random() * 2.5, z);
+      } while (++tries < 8 && !this.clearView(tv.pos, tv.i, per));
       instant = true;
     }
     this.camera.position.copy(tv.pos).add(this.shakeOffset(0.3, dt));
@@ -257,6 +262,73 @@ export class ChaseCamera {
     const d = tv.pos.distanceTo(target);
     this.setFov(clamp(1700 / Math.max(d, 1), 14, 55), dt, instant, 4);
     this.pos.copy(tv.pos);
+  }
+
+  /**
+   * True if no tree blocks the view from `from` to the trail around station i
+   * (where the rider will be while this camera is on).
+   */
+  clearView(from, i, per) {
+    const T = this.world.track;
+    for (const off of [-per(40), -per(20), 0, per(12)]) {
+      const k = clamp(i + off, 0, T.count - 1);
+      const tx = T.px[k];
+      const tz = T.pz[k];
+      const ty = this.world.groundHeight(tx, tz) + 1;
+      for (let u = 0.08; u < 0.95; u += 0.06) {
+        const x = from.x + (tx - from.x) * u;
+        const z = from.z + (tz - from.z) * u;
+        const y = from.y + (ty - from.y) * u;
+        if (this.world.hitObstacle(x, z, 1.6, y)) return false;
+      }
+    }
+    return true;
+  }
+
+  /** True if no tree is in the way between two points. */
+  clearLine(a, b) {
+    for (let u = 0.05; u < 0.92; u += 0.05) {
+      const x = a.x + (b.x - a.x) * u;
+      const z = a.z + (b.z - a.z) * u;
+      const y = a.y + (b.y - a.y) * u;
+      if (this.world.hitObstacle(x, z, 1.4, y)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Replay: a spot beside the trail with a clear view of `pos` (where the
+   * highlight happens), a little ahead so the rider comes towards the camera.
+   */
+  replaySpot(pos, yaw) {
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    const target = this._target.set(pos.x, pos.y + 0.8, pos.z);
+    const spot = new THREE.Vector3();
+    const side0 = Math.random() < 0.5 ? 1 : -1;
+    for (const d of [9, 12, 7, 15, 5]) {
+      for (const side of [side0, -side0]) {
+        for (const ahead of [5, 0, 10]) {
+          const x = pos.x + fz * d * side + fx * ahead;
+          const z = pos.z - fx * d * side + fz * ahead;
+          const y = Math.max(this.world.groundHeight(x, z) + 1.4, pos.y + 0.6);
+          spot.set(x, y, z);
+          if (this.clearLine(spot, target)) return spot;
+        }
+      }
+    }
+    return spot.set(pos.x - fx * 8, pos.y + 3, pos.z - fz * 8); // behind, from above
+  }
+
+  /** Replay: camera stands at `spot` and follows the rider, zooming to keep them big. */
+  replayShot(dt, spot, bike, instant) {
+    this.camera.position.copy(spot);
+    const target = this._target.set(bike.pos.x, bike.pos.y + 0.8, bike.pos.z);
+    if (instant) this.look.copy(target);
+    else this.look.lerp(target, 1 - Math.exp(-8 * dt));
+    this.camera.lookAt(this.look);
+    const d = spot.distanceTo(target);
+    this.setFov(clamp(THREE.MathUtils.radToDeg(2 * Math.atan(3.2 / Math.max(d, 1))), 14, 62), dt, instant, 5);
   }
 
   /** Slow cinematic orbit used behind the main menu. */

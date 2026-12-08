@@ -1,6 +1,7 @@
 import { formatTime } from '../utils/math.js';
 import { COMBO_WINDOW } from '../gameplay/Score.js';
 import { SURFACES } from '../config.js';
+import { ACHIEVEMENTS } from '../gameplay/Achievements.js';
 
 const fmt = (n) => Math.round(n).toLocaleString();
 
@@ -70,6 +71,148 @@ export class UI {
     click('trail-prev', () => h.trail(-1));
     click('trail-next', () => h.trail(1));
     for (const b of document.querySelectorAll('#season-row button')) b.addEventListener('click', () => h.season(b.dataset.season));
+    for (const b of document.querySelectorAll('#mode-row button[data-mode]')) b.addEventListener('click', () => h.mode(b.dataset.mode));
+    click('btn-daily', h.daily);
+    // Rider name: saved when you leave the box or press Enter.
+    const name = $('name-input');
+    name.addEventListener('change', () => h.name(name.value));
+    name.addEventListener('keydown', (e) => e.key === 'Enter' && name.blur());
+    $('mode-row').querySelector('[data-online]').addEventListener('click', h.online);
+    click('btn-host', h.host);
+    const code = $('join-code');
+    click('btn-join', () => h.join(code.value));
+    code.addEventListener('keydown', (e) => e.key === 'Enter' && h.join(code.value));
+    code.addEventListener('input', () => (code.value = code.value.toUpperCase().replace(/[^A-Z0-9]/g, '')));
+    click('room-prev', () => h.roomTrail(-1));
+    click('room-next', () => h.roomTrail(1));
+    click('btn-room-start', h.roomStart);
+    click('btn-lobby-back', h.lobbyBack);
+    click('btn-achievements', h.achievements);
+    click('btn-ach-back', h.achievementsBack);
+    click('btn-replay-skip', h.replaySkip);
+    // Replay buttons are created per run, so listen on their container.
+    $('res-replays').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-clip]');
+      if (b) h.replay(b.dataset.clip);
+    });
+  }
+
+  /** Solo run / Race toggle on the menu. */
+  setMode(mode) {
+    for (const b of document.querySelectorAll('#mode-row button')) b.classList.toggle('on', b.dataset.mode === mode);
+    $('btn-ride').textContent = mode === 'race' ? 'Race' : 'Ride';
+  }
+
+  setName(name) {
+    $('name-input').value = name;
+  }
+
+  /** The online room screen. */
+  renderLobby({ connected, host, code, players, trail, season, status }) {
+    $('lobby-start').classList.toggle('hidden', connected);
+    $('lobby-room').classList.toggle('hidden', !connected);
+    $('btn-lobby-back').textContent = connected ? 'Leave room' : 'Back';
+    if (status !== undefined) $('lobby-status').textContent = status ?? '';
+    if (!connected) return;
+    $('room-code').textContent = code;
+    $('room-trail').textContent = `${trail} · ${season}`;
+    $('room-trail').parentElement.classList.toggle('guest', !host);
+    const list = $('room-players');
+    list.innerHTML = '';
+    for (const p of players) {
+      const li = document.createElement('li');
+      if (p.me) li.className = 'me';
+      const n = document.createElement('span');
+      n.textContent = p.name + (p.me ? ' (you)' : '');
+      const tag = document.createElement('small');
+      tag.textContent = p.host ? 'HOST' : '';
+      li.append(n, tag);
+      list.appendChild(li);
+    }
+    const start = $('btn-room-start');
+    start.classList.toggle('hidden', !host);
+    start.disabled = players.length < 2;
+    start.textContent = players.length < 2 ? 'Waiting for friends…' : `Start race (${players.length} riders)`;
+  }
+
+  /** The daily challenge card on the menu. */
+  setDaily({ goal, where, done, reward }) {
+    $('daily-goal').textContent = goal;
+    $('daily-where').textContent = where;
+    $('daily-reward').textContent = done ? 'Completed ✓' : `+${fmt(reward)} coins`;
+    $('daily-card').classList.toggle('done', done);
+    $('btn-daily').textContent = done ? 'Play again' : 'Play daily';
+  }
+
+  /** During a run: the daily goal reminder (null hides it). */
+  setDailyHUD(text, done = false) {
+    const el = $('hud-daily');
+    el.classList.toggle('hidden', !text);
+    el.classList.toggle('done', done);
+    if (text) el.textContent = done ? `Daily ✓ ${text}` : `Daily: ${text}`;
+  }
+
+  /** Race position on the HUD (null hides it). */
+  setPosition(n, of) {
+    const el = $('hud-pos');
+    el.classList.toggle('hidden', n == null);
+    if (n == null) return;
+    if (n !== this.last.pos) {
+      $('hud-pos-n').textContent = this.last.pos = n;
+      el.classList.toggle('p1', n === 1);
+      this.bump(el);
+    }
+    $('hud-pos-of').textContent = of;
+  }
+
+  setAchievementCount(n, of) {
+    $('menu-ach').textContent = `${n}/${of}`;
+  }
+
+  /** Fills the achievements screen. */
+  renderAchievements(has, save) {
+    const list = $('ach-list');
+    list.innerHTML = '';
+    let got = 0;
+    for (const a of ACHIEVEMENTS) {
+      const done = has(a.id);
+      if (done) got++;
+      const row = document.createElement('div');
+      row.className = `ach${done ? ' got' : ''}`;
+      const icon = document.createElement('div');
+      icon.className = 'icon';
+      icon.textContent = done ? '🏆' : '🔒';
+      const body = document.createElement('div');
+      const name = document.createElement('div');
+      name.className = 'name';
+      name.textContent = a.name;
+      const desc = document.createElement('div');
+      desc.className = 'desc';
+      desc.textContent = a.desc;
+      body.append(name, desc);
+      if (!done && a.progress) {
+        const [n, of] = a.progress(save);
+        const bar = document.createElement('div');
+        bar.className = 'bar';
+        const fill = document.createElement('i');
+        fill.style.width = `${Math.round((n / of) * 100)}%`;
+        bar.appendChild(fill);
+        body.appendChild(bar);
+      }
+      const coins = document.createElement('div');
+      coins.className = 'coins';
+      coins.textContent = `+${fmt(a.coins)}`;
+      row.append(icon, body, coins);
+      list.appendChild(row);
+    }
+    $('ach-count').textContent = `${got} of ${ACHIEVEMENTS.length} unlocked`;
+  }
+
+  /** Replay overlay on/off. */
+  replayBar(title) {
+    $('replay-bar').classList.toggle('hidden', !title);
+    document.body.classList.toggle('replaying', !!title);
+    if (title) $('replay-title').textContent = title;
   }
 
   /** Briefly shows the name of the camera view you switched to. */
@@ -150,10 +293,11 @@ export class UI {
 
   /** Shows exactly one screen: 'menu', 'pause', 'results', or null for gameplay. */
   screen(name) {
-    for (const s of ['menu', 'pause', 'results', 'garage', 'settings']) $(s).classList.toggle('hidden', s !== name);
+    for (const s of ['menu', 'pause', 'results', 'garage', 'settings', 'achievements', 'lobby']) $(s).classList.toggle('hidden', s !== name);
     const inGame = name === null || name === 'pause' || (name === 'settings' && this.inRun);
     this.el.hud.classList.toggle('hidden', !inGame);
     this.el.touch.classList.toggle('hidden', !(this.isTouch && name === null));
+    if (name === 'replay') this.el.hud.classList.add('hidden');
   }
 
   updateHUD({ speed, distance, total, time, score, combo }) {
@@ -213,7 +357,9 @@ export class UI {
     const t = document.createElement('div');
     t.className = `toast ${kind}`;
     t.style.setProperty('--life', `${life}s`);
-    t.textContent = text;
+    const main = document.createElement('span');
+    main.textContent = text;
+    t.appendChild(main);
     if (sub) {
       const s = document.createElement('small');
       s.textContent = sub;
@@ -230,8 +376,46 @@ export class UI {
 
   showResults(r) {
     const kicker = $('res-kicker');
-    kicker.textContent = r.finished ? 'Run complete' : 'Wiped out';
+    const ord = (n) => n + (['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] ?? 'th');
+    if (r.standings) kicker.textContent = r.finished ? (r.place === 1 ? 'You win!' : `${ord(r.place)} place`) : 'Did not finish';
+    else kicker.textContent = r.finished ? 'Run complete' : 'Wiped out';
     kicker.classList.toggle('bad', !r.finished);
+    this.updateStandings(r);
+    $('btn-again').textContent = r.online ? 'Back to room' : 'Ride again';
+    $('res-extra').textContent = (r.extra ?? []).join(' · ');
+    // Replay buttons for this run's highlights.
+    const rep = $('res-replays');
+    rep.innerHTML = '';
+    for (const c of r.clips ?? []) {
+      const b = document.createElement('button');
+      b.className = 'btn';
+      b.dataset.clip = c.id;
+      b.textContent = `▶ ${c.label}`;
+      rep.appendChild(b);
+    }
+    this.fillResults(r);
+  }
+
+  /** Race order on the results screen (online races refresh it as friends finish). */
+  updateStandings(r) {
+    const st = $('res-standings');
+    st.classList.toggle('hidden', !r.standings);
+    st.innerHTML = '';
+    for (const [k, row] of (r.standings ?? []).entries()) {
+      const li = document.createElement('li');
+      if (row.you) li.className = 'you';
+      const pos = document.createElement('b');
+      pos.textContent = k + 1;
+      const name = document.createElement('span');
+      name.textContent = row.name;
+      const time = document.createElement('span');
+      time.textContent = row.time != null ? formatTime(row.time) : row.riding ? 'riding…' : 'DNF';
+      li.append(pos, name, time);
+      st.appendChild(li);
+    }
+  }
+
+  fillResults(r) {
     $('res-score').textContent = fmt(r.score);
     $('res-trick').textContent = r.bestTrick ? `${r.bestTrick.name} · ${fmt(r.bestTrick.points)}` : '—';
     $('res-dist').textContent = `${fmt(r.distance)} m`;
@@ -247,6 +431,8 @@ export class UI {
       e.distance && `${fmt(e.distance)} distance`,
       e.finish && `${fmt(e.finish)} finish`,
       e.best && `${fmt(e.best)} new best`,
+      e.place && `${fmt(e.place)} race place`,
+      e.daily && `${fmt(e.daily)} daily`,
     ].filter(Boolean);
     $('res-coin-detail').textContent = parts.join(' · ');
     $('res-best').textContent = r.bestScore != null ? fmt(r.bestScore) : '—';

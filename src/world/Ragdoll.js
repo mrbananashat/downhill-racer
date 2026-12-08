@@ -81,8 +81,11 @@ export class Ragdoll {
    * @param {THREE.Vector3} push  velocity given by the impact (m/s)
    * @param {(x: number, z: number) => number} ground
    */
-  constructor(person, push, ground) {
+  constructor(person, push, ground, clock = 0) {
     this.ground = ground;
+    // Replay: when it was knocked over, and its pose every frame until it settled.
+    this.born = clock;
+    this.history = [];
     this.age = 0;
     this.asleep = false;
     const s = person.s;
@@ -143,6 +146,7 @@ export class Ragdoll {
   update(dt) {
     if (this.asleep) return;
     this.age += dt;
+    this.record();
     this.acc += Math.min(dt, 0.05);
     let moved = 0;
     while (this.acc >= STEP) {
@@ -195,6 +199,32 @@ export class Ragdoll {
       }
     }
     return moved;
+  }
+
+  record() {
+    const f = new Float32Array(this.pos.length * 3);
+    this.pos.forEach((p, k) => p.toArray(f, k * 3));
+    this.history.push(this.age, f);
+  }
+
+  /**
+   * Replay: shows the pose `t` seconds after it was knocked over
+   * (the last recorded pose once it had settled).
+   */
+  showAt(t) {
+    const h = this.history;
+    if (!h.length) return;
+    let k = 0;
+    while (k + 2 < h.length && h[k + 2] <= t) k += 2;
+    const f = h[k + 1];
+    this.pos.forEach((p, i) => p.fromArray(f, i * 3));
+    this.sync();
+  }
+
+  /** Back to the live state after a replay. */
+  showLatest() {
+    const h = this.history;
+    if (h.length) this.showAt(Infinity);
   }
 
   /** Places the meshes between the points. */
