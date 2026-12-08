@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { addTriplanar, addWind, addSnow } from './materials.js';
 import { clamp, lerp } from '../utils/math.js';
+import { mulberry32 } from '../utils/noise.js';
 
 /** Grid-based lookup of round obstacles (tree trunks, boulders) for collisions. */
 export class SpatialHash {
@@ -12,11 +13,12 @@ export class SpatialHash {
   key(ix, iz) {
     return (ix + 100000) * 200000 + (iz + 100000);
   }
-  insert(x, z, r) {
+  /** `top` is the obstacle's highest point (world y): you can fly over it. */
+  insert(x, z, r, top = Infinity) {
     const k = this.key(Math.floor(x / this.cell), Math.floor(z / this.cell));
     let list = this.map.get(k);
     if (!list) this.map.set(k, (list = []));
-    list.push({ x, z, r });
+    list.push({ x, z, r, top });
   }
   /** Calls fn(item) for every obstacle whose cell is near (x, z). */
   query(x, z, fn) {
@@ -86,6 +88,54 @@ function makePine(rng, tiers, radius, height) {
     );
   }
   return mergeGeometries(parts);
+}
+
+/** A broadleaf tree (oak / beech): a tall trunk with a rounded, lumpy crown. */
+function makeBroadleaf(rng, radius, height) {
+  const parts = [];
+  const trunkH = height * 0.55;
+  const trunk = new THREE.CylinderGeometry(0.14, 0.3, trunkH, 7, 1);
+  trunk.translate(0, trunkH / 2, 0);
+  const bark = new THREE.Color('#54402f');
+  parts.push(paint(trunk, (c) => c.copy(bark)));
+  // Two short limbs reaching into the crown.
+  for (const side of [-1, 1]) {
+    const limb = new THREE.CylinderGeometry(0.06, 0.11, height * 0.25, 5, 1);
+    limb.translate(0, height * 0.125, 0);
+    limb.rotateZ(side * 0.6);
+    limb.translate(0, trunkH * 0.75, 0);
+    parts.push(paint(limb, (c) => c.copy(bark)));
+  }
+
+  const dark = new THREE.Color('#1f4220');
+  const light = new THREE.Color('#5a8a3a');
+  const blobs = 6;
+  for (let b = 0; b < blobs; b++) {
+    const a = (b / blobs) * Math.PI * 2 + rng();
+    const r = radius * (0.45 + rng() * 0.25);
+    const off = b === 0 ? 0 : radius * (0.35 + rng() * 0.3);
+    const cy = height * (0.68 + rng() * 0.18) + (b === 0 ? height * 0.1 : 0);
+    const blob = new THREE.IcosahedronGeometry(r, 1);
+    const p = blob.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const j = 0.85 + rng() * 0.3; // lumpy leaves
+      p.setXYZ(i, p.getX(i) * j, p.getY(i) * j * 0.85, p.getZ(i) * j);
+    }
+    blob.computeVertexNormals();
+    const bx = Math.cos(a) * off;
+    const bz = Math.sin(a) * off;
+    blob.translate(bx, cy, bz);
+    parts.push(
+      paint(blob, (c, px, py) => {
+        c.copy(dark).lerp(light, clamp((py - cy + r) / (2 * r), 0, 1) * 0.9);
+      })
+    );
+  }
+  // mergeGeometries needs matching attributes: drop index/uv differences.
+  return mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)).map((g) => {
+    g.deleteAttribute('uv');
+    return g;
+  }));
 }
 
 /** A lumpy boulder made by displacing a sphere with noise. */
@@ -219,14 +269,21 @@ export class Vegetation {
     const up = new THREE.Vector3(0, 1, 0);
 
     // --- Trees -------------------------------------------------------------
-    const treeGeos = [makePine(rng, 5, 2.1, 9), makePine(rng, 6, 1.8, 11.5), makePine(rng, 4, 2.3, 7.5)];
+    // Three spruces, then two broadleaf trees (only on trails with `broadleaf`).
+    const treeHeights = [9, 11.5, 7.5, 10, 13];
+    const treeGeos = treeHeights.slice(0, 3).map((h, k) => makePine(rng, [5, 6, 4][k], [2.1, 1.8, 2.3][k], h));
+    const leafRng = mulberry32(trail.seed + 41); // separate, so other trails' forests don't move
+    treeGeos.push(makeBroadleaf(leafRng, 3.2, treeHeights[3]), makeBroadleaf(leafRng, 3.8, treeHeights[4]));
+    const broadleaf = trail.broadleaf ?? 0;
+    const treeGap = trail.treeGap ?? 2.4; // clear ground between the trail edge and the trees
     const treeMat = addSnow(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0 }), 1, 0.15);
     const trees = new Map(); // "chunk:variant" -> matrices/colours
     const tint = new THREE.Color();
     const pushTree = (bucketKey, x, y, z, s) => {
       dummy.position.set(x, y - 0.25, z);
       dummy.rotation.set((rng() - 0.5) * 0.06, rng() * Math.PI * 2, (rng() - 0.5) * 0.06);
-      dummy.scale.set(s, s * (0.9 + rng() * 0.25), s);
+      const sy = s * (0.9 + rng() * 0.25);
+      dummy.scale.set(s, sy, s);
       dummy.updateMatrix();
       let b = trees.get(bucketKey);
       if (!b) trees.set(bucketKey, (b = { m: [], c: [] }));
@@ -236,6 +293,7 @@ export class Vegetation {
       // (The pine's vertex colours are green, so the tint has to push red hard.)
       if (look.goldChance > 0 && rng() < look.goldChance) tint.setRGB(4.6 + rng() * 2, 1.25 + rng() * 0.7, 0.3);
       b.c.push(tint.clone().multiplyScalar(2.1));
+      return sy;
     };
 
     const spanX = terrain.maxX - terrain.minX;
@@ -244,18 +302,19 @@ export class Vegetation {
       const x = terrain.minX + rng() * spanX;
       const z = terrain.minZ + rng() * spanZ;
       const d = track.nearest(x, z, 60, near) ? near.dist : 999;
-      if (d < hw + 2.4) continue;
+      if (d < hw + treeGap) continue;
       // Thinner near the trail, plus some open meadows.
-      const density = clamp((d - hw - 2.4) / 10, 0.22, 1);
+      const density = clamp((d - hw - treeGap) / 10, 0.22, 1);
       if (rng() > density) continue;
       if (noise(x / 70, z / 70) < -0.38) continue;
       terrain.normalAt(x, z, nrm);
       if (nrm.y < 0.72) continue; // too steep (rock)
       if (terrain.heightAt(x, z) < waterLevel + 1.5) continue; // not in the lake
       const s = 0.75 + rng() * 0.7;
-      const v = Math.floor(rng() * treeGeos.length);
-      pushTree(`${chunkOf(z)}:${v}`, x, terrain.heightAt(x, z), z, s);
-      if (d < 40) this.colliders.insert(x, z, 0.32 * s);
+      const v = broadleaf > 0 && rng() < broadleaf ? 3 + Math.floor(rng() * 2) : Math.floor(rng() * 3);
+      const y = terrain.heightAt(x, z);
+      const sy = pushTree(`${chunkOf(z)}:${v}`, x, y, z, s);
+      if (d < 40) this.colliders.insert(x, z, 0.32 * s, y - 0.25 + treeHeights[v] * sy);
     }
 
     // Sparse trees on the distant hillsides (no collisions, no shadows).
@@ -268,7 +327,7 @@ export class Vegetation {
         if (terrain.contains(x, z)) continue;
         if (noise(x / 160, z / 160) < -0.1) continue;
         if (farBounds.heightAt(x, z) < waterLevel + 2) continue; // not in the lake
-        const v = Math.floor(rng() * treeGeos.length);
+        const v = broadleaf > 0 && rng() < broadleaf ? 3 : Math.floor(rng() * 3);
         pushTree(`far:${v}`, x, farBounds.heightAt(x, z) - 0.6, z, 1.1 + rng() * 0.8);
       }
     }
@@ -303,13 +362,14 @@ export class Vegetation {
       dummy.position.set(x, terrain.heightAt(x, z) - size * embed, z);
       dummy.quaternion.setFromUnitVectors(up, nrm);
       dummy.rotateY(rng() * Math.PI * 2);
-      dummy.scale.set(size * (0.8 + rng() * 0.5), size * (0.7 + rng() * 0.5), size * (0.8 + rng() * 0.5));
+      const sy = size * (0.7 + rng() * 0.5);
+      dummy.scale.set(size * (0.8 + rng() * 0.5), sy, size * (0.8 + rng() * 0.5));
       dummy.updateMatrix();
       const key = `${chunkOf(z)}:${Math.floor(rng() * rockGeos.length)}`;
       let list = rocks.get(key);
       if (!list) rocks.set(key, (list = []));
       list.push(dummy.matrix.clone());
-      if (size > 0.55) this.colliders.insert(x, z, size * 0.85);
+      if (size > 0.55) this.colliders.insert(x, z, size * 0.85, terrain.heightAt(x, z) - size * embed + sy);
     };
     // Along the trail edges.
     for (let i = 10; i < track.count; i += 3) {

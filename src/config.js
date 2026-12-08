@@ -31,6 +31,8 @@ export const CONFIG = {
  *   vehicles    – vehicle types allowed (VEHICLE_TYPES keys); missing = any
  *   gate        – text on the start arch
  *   tag         – short badge shown in the menu
+ *   broadleaf   – share of the forest that is oak/beech instead of spruce
+ *   treeGap     – metres of clear ground between the trail edge and the trees
  */
 export const TRAILS = [
   {
@@ -100,7 +102,7 @@ export const TRAILS = [
     wander: 0.9,
     trees: 0.25,
     rocks: 2.8,
-    jumpGap: [130, 70],
+    jumpGap: [95, 50],
     jumpScale: 1.1,
     surface: 'redclay',
     lakeColor: '#2f7a7c',
@@ -118,11 +120,32 @@ export const TRAILS = [
     wander: 1.1,
     trees: 1.7,
     rocks: 1.4,
-    jumpGap: [120, 60],
+    jumpGap: [90, 45],
     jumpScale: 0.95,
     surface: 'darkloam',
     lakeColor: '#173f52',
     tag: 'Expert',
+  },
+  {
+    id: 'fernwood-forest',
+    name: 'Fernwood Forest',
+    region: 'Ancient Woodland',
+    blurb: 'Deep in an old oak and spruce forest. The trees crowd right up to the trail, so pick your lines.',
+    seed: 60606,
+    length: 1600,
+    halfWidth: 3.0,
+    grade: 0.17,
+    relief: 0.9,
+    wander: 1.15,
+    trees: 2.3,
+    rocks: 0.8,
+    jumpGap: [140, 70],
+    jumpScale: 0.95,
+    surface: 'dirt',
+    lakeColor: '#1f4a3c',
+    broadleaf: 0.55,
+    treeGap: 1.3,
+    tag: 'Forest',
   },
   {
     id: 'thunder-valley-mx',

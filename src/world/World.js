@@ -116,8 +116,8 @@ export class World {
       gap: trail.jumpGap,
       scale: trail.jumpScale,
       kind: trail.features,
-      // Twistier trails accept kickers on gentler bends, or they'd get none.
-      straightness: 0.012 * Math.max(1, trail.wander) ** 2,
+      // Twistier trails accept slightly gentler bends, but never real corners.
+      straightness: 0.012 * Math.min(1.2, Math.max(1, trail.wander) ** 2),
     });
     scene.add(this.jumps.group);
     scene.add(buildTrailSurface({ track: this.track, terrain: this.terrain, textures: this.textures, noise }));
@@ -195,10 +195,12 @@ export class World {
 
   /**
    * Returns the first obstacle within `radius` of (x, z), or null.
+   * `y` is the bottom of the bike: anything lower than that is flown over.
    */
-  hitObstacle(x, z, radius) {
+  hitObstacle(x, z, radius, y = -Infinity) {
     let hit = null;
     this.vegetation.colliders.query(x, z, (o) => {
+      if (y > o.top) return false; // clear over the top
       const dx = x - o.x;
       const dz = z - o.z;
       const r = o.r + radius;
@@ -208,7 +210,7 @@ export class World {
       }
       return false;
     });
-    return hit ?? this.crowd.hit(x, z, radius);
+    return hit ?? this.crowd.hit(x, z, radius, y);
   }
 
   /** Per-frame updates: wind, sky, and the sun's shadow box. */

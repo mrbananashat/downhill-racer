@@ -256,14 +256,14 @@ export class BikeController {
     this.trackIndex = this.near.i;
     this.lat = this.near.lat;
     this.offTrack = Math.abs(this.lat) > T.halfWidth + 0.5 && this.world.jumps.heightAt(this.pos.x, this.pos.z) === 0;
-    if (this.near.dist > 45) {
+    if (this.near.dist > (this.airborne ? 90 : 45)) {
       this.crash('Off course');
       return;
     }
 
     // --- Obstacles -----------------------------------------------------------------
     const r = this.vehicle.hitRadius;
-    const hit = this.world.hitObstacle(this.pos.x, this.pos.z, r);
+    const hit = this.world.hitObstacle(this.pos.x, this.pos.z, r, this.pos.y);
     if (hit) {
       if (this.speed > 5) {
         this.crash(hit.reason ?? 'Bailed!');

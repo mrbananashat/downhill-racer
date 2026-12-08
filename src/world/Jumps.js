@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { smoothstep } from '../utils/math.js';
+import { smoothstep, wrapAngle } from '../utils/math.js';
 
 /**
  * Kicker sizes. Each jump on a trail gets one of these (then the trail's
@@ -150,11 +150,16 @@ export class Jumps {
         p.a0 = at;
         at += p.len;
       }
-      // MX: also keep the run-out straight, since big air carries you a long way.
-      const reach = Math.round((at + (mx ? 45 : 0)) / track.ds) + 20;
+      // No jumps in or near corners: the run-up, the jump and the whole landing
+      // zone (big air carries you a long way) must be on a straight.
+      const before = Math.round(25 / track.ds);
+      const reach = Math.round((at + (mx ? 50 : 40)) / track.ds);
       let maxCurv = 0;
-      for (let k = i - 15; k < i + reach && k < track.count; k++) maxCurv = Math.max(maxCurv, Math.abs(track.curv[k]));
-      if (maxCurv < straightness) {
+      const k0 = Math.max(0, i - before);
+      const k1 = Math.min(track.count - 1, i + reach);
+      for (let k = k0; k <= k1; k++) maxCurv = Math.max(maxCurv, Math.abs(track.curv[k]));
+      const turn = Math.abs(wrapAngle(track.yaw[k1] - track.yaw[k0])); // total change of direction
+      if (maxCurv < straightness && turn < 0.2) {
         const w = mx ? track.halfWidth * 2 + 1.2 : pick.width;
         this.list.push({
           i,

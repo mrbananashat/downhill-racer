@@ -304,8 +304,9 @@ export class Crowd {
   }
 
   /** A person within `radius` of (x, z), so riding into the crowd crashes. */
-  hit(x, z, radius) {
+  hit(x, z, radius, y = -Infinity) {
     for (const p of this.people) {
+      if (y > p.y + 1.85 * p.s) continue; // flying over their heads
       const dx = x - p.x;
       const dz = z - p.z;
       if (dx * dx + dz * dz < (radius + 0.3) ** 2) return { x: p.x, z: p.z, r: 0.3, reason: 'Watch the crowd!' };
