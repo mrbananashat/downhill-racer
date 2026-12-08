@@ -25,6 +25,8 @@ body {
 }
 
 #canvas-root canvas { display: block; position: fixed; inset: 0; }
+/* Soft darkening towards the corners, like a camera lens: draws the eye to the rider. */
+#vignette { position: fixed; inset: 0; pointer-events: none; z-index: 1; background: radial-gradient(ellipse 75% 70% at 50% 52%, rgba(0, 0, 0, 0) 55%, rgba(8, 10, 16, 0.32) 100%); }
 
 .hidden { display: none !important; }
 

@@ -32,6 +32,7 @@ export class NearMiss {
     const seen = this.seen;
     seen.clear();
     this.world.vegetation.colliders.query(x, z, (o) => {
+      if (bike.pos.y > o.top) return false; // flying high over it isn't a near miss
       const gap = Math.hypot(x - o.x, z - o.z) - o.r - radius;
       if (gap < RANGE) {
         seen.add(o);

@@ -220,6 +220,7 @@ export class World {
     this.sky.position.copy(camera.position);
     this.lighting.update(focus);
     this.weather.update(dt, camera);
+    this.vegetation.update(camera.position);
     this.lake.update(dt);
     this.crowd.update(dt, focus);
     this.birds.update(dt);
@@ -244,6 +245,7 @@ export class World {
       else for (const v of Object.values(t)) if (v?.isTexture) textures.add(v);
     }
     for (const t of textures) t.dispose();
+    this.vegetation.dispose();
     this.scene.environment?.dispose();
   }
 }

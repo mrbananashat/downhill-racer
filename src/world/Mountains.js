@@ -8,8 +8,8 @@ import { clamp, smoothstep } from '../utils/math.js';
  * the sky colour with distance.
  */
 export function buildMountains({ noise, center, baseY, ground, snowLine = 480, forestColor = '#2c4128' }) {
-  const seg = 240;
-  const rings = 28;
+  const seg = 520; // detailed enough for crisp ridgelines
+  const rings = 46;
   const r0 = 1900;
   const r1 = 4300;
   const verts = (seg + 1) * (rings + 1);
@@ -28,7 +28,16 @@ export function buildMountains({ noise, center, baseY, ground, snowLine = 480, f
       const a = (si / seg) * Math.PI * 2;
       const x = center.x + Math.cos(a) * r;
       const z = center.z + Math.sin(a) * r;
-      const peaks = ridged(x, z, 1 / 950) * 820 + ridged(x + 500, z, 1 / 380) * 260 + noise(x / 140, z / 140) * 30;
+      // Broad massifs, sharp ridgelines along them, then gullies and crags.
+      // (Squared ridged noise alone made a row of needles.)
+      const mass = THREE.MathUtils.clamp(0.55 + 0.6 * noise(x / 1500 + 7, z / 1500), 0, 1);
+      const ridge = ridged(x, z, 1 / 620);
+      const peaks =
+        mass * mass * 520 +
+        ridge * 380 * (0.35 + mass) +
+        ridged(x + 500, z, 1 / 230) * 110 * (0.3 + mass) +
+        ridged(x - 900, z + 300, 1 / 90) * 28 * (0.3 + mass) +
+        noise(x / 45, z / 45) * 8;
       let h = baseY + peaks * smoothstep(0, 0.22, t) + t * 280 - (1 - smoothstep(0, 0.1, t)) * 60;
       // The inner rim follows the ground, so there is never a gap between the
       // valley (which falls away down the trail) and the foot of the peaks.
@@ -64,14 +73,18 @@ export function buildMountains({ noise, center, baseY, ground, snowLine = 480, f
   const col = new Float32Array(verts * 3);
   const forest = new THREE.Color(forestColor);
   const rock = new THREE.Color('#77777a');
+  const rockDark = new THREE.Color('#4a4a50');
   const snow = new THREE.Color('#f4f7fb');
   const c = new THREE.Color();
   for (let v = 0; v < verts; v++) {
     const y = pos[v * 3 + 1] - baseY;
     const up = n.getY(v);
     const jitter = noise(pos[v * 3] / 90, pos[v * 3 + 2] / 90) * 70;
-    c.copy(forest).lerp(rock, smoothstep(180, 330, y + jitter) * 0.9 + (1 - up) * 0.4);
-    const snowAmt = smoothstep(snowLine, snowLine + 80, y + jitter) * smoothstep(0.45, 0.7, up);
+    const streak = noise(pos[v * 3] / 25, pos[v * 3 + 2] / 25); // rock bands
+    c.copy(forest).lerp(rock, clamp(smoothstep(180, 330, y + jitter) * 0.9 + (1 - up) * 0.4, 0, 1));
+    c.lerp(rockDark, clamp((1 - up) * 0.9 + streak * 0.25, 0, 0.7) * smoothstep(150, 260, y));
+    // Snow settles on gentle slopes and in gullies, and is blown off steep faces.
+    const snowAmt = smoothstep(snowLine, snowLine + 80, y + jitter) * smoothstep(0.42 + streak * 0.08, 0.66, up);
     c.lerp(snow, snowAmt);
     col[v * 3] = c.r; col[v * 3 + 1] = c.g; col[v * 3 + 2] = c.b;
   }

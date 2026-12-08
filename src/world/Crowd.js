@@ -3,6 +3,9 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { mulberry32 } from '../utils/noise.js';
 import { sharedUniforms } from './materials.js';
 import { smoothstep } from '../utils/math.js';
+import { Ragdoll } from './Ragdoll.js';
+
+const MAX_RAGDOLLS = 24; // older ones get back up
 
 /**
  * Spectators lining the kickers and the finish, behind marker tape.
@@ -11,6 +14,10 @@ import { smoothstep } from '../utils/math.js';
  * call. Their animation runs in the vertex shader: people near the rider jump
  * up and down and wave their arms, and everyone nearby goes wild for a moment
  * after a good trick (cheer()).
+ *
+ * Ride into someone and they go flying as a ragdoll (see Ragdoll.js): their
+ * instance is hidden and a separate physics body takes over until the run
+ * is restarted.
  */
 
 // Body part ids (stored per vertex) → which colour the part gets.
@@ -31,15 +38,22 @@ function personGeometry() {
     geo.deleteAttribute('uv');
     parts.push(geo.index ? geo.toNonIndexed() : geo);
   };
+  const torso = () => {
+    const g = new THREE.CylinderGeometry(0.21, 0.17, 0.6, 9);
+    g.scale(1, 1, 0.62);
+    return g;
+  };
   for (const s of [-1, 1]) {
-    add(new THREE.BoxGeometry(0.15, 0.82, 0.17), PANTS, 0, s * 0.1, 0.45, 0);
-    add(new THREE.BoxGeometry(0.15, 0.08, 0.26), SHOES, 0, s * 0.1, 0.04, 0.04);
-    add(new THREE.BoxGeometry(0.11, 0.6, 0.13), SHIRT, s, s * 0.27, 1.13, 0); // arm
-    add(new THREE.BoxGeometry(0.1, 0.1, 0.1), SKIN, s, s * 0.27, 0.79, 0); // hand
+    add(new THREE.CylinderGeometry(0.075, 0.062, 0.82, 7), PANTS, 0, s * 0.1, 0.45, 0); // leg
+    add(new THREE.BoxGeometry(0.13, 0.08, 0.25), SHOES, 0, s * 0.1, 0.04, 0.04);
+    add(new THREE.CylinderGeometry(0.058, 0.048, 0.6, 7), SHIRT, s, s * 0.27, 1.13, 0); // arm
+    add(new THREE.IcosahedronGeometry(0.055, 0), SKIN, s, s * 0.27, 0.8, 0); // hand
   }
-  add(new THREE.BoxGeometry(0.42, 0.6, 0.25), SHIRT, 0, 0, 1.15, 0);
-  add(new THREE.IcosahedronGeometry(0.13, 1), SKIN, 0, 0, 1.6, 0.01);
-  add(new THREE.CylinderGeometry(0.135, 0.14, 0.1, 10), HAT, 0, 0, 1.7, 0);
+  add(torso(), SHIRT, 0, 0, 1.15, 0);
+  add(new THREE.CylinderGeometry(0.17, 0.15, 0.12, 9).scale(1, 1, 0.62), PANTS, 0, 0, 0.84, 0); // hips
+  add(new THREE.CylinderGeometry(0.05, 0.06, 0.08, 6), SKIN, 0, 0, 1.48, 0); // neck
+  add(new THREE.IcosahedronGeometry(0.12, 2).scale(0.92, 1.08, 1), SKIN, 0, 0, 1.6, 0.01);
+  add(new THREE.SphereGeometry(0.128, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), HAT, 0, 0, 1.64, -0.005); // hair / beanie
   const geo = mergeGeometries(parts);
   geo.computeVertexNormals();
   return geo;
@@ -58,6 +72,9 @@ export class Crowd {
    */
   constructor({ track, terrain, jumps, colliders, waterLevel, startIndex, finishIndex, seed, winter }) {
     const rng = mulberry32(seed + 11);
+    // What ragdolls land on: the ground plus any jump under them.
+    this.ground = (x, z) => terrain.heightAt(x, z) + jumps.heightAt(x, z);
+    this.ragdolls = [];
     const pick = (list) => list[Math.floor(rng() * list.length)];
     this.group = new THREE.Group();
     this.group.name = 'crowd';
@@ -158,13 +175,17 @@ export class Crowd {
     const put = (arr, i, hex) => {
       c.set(hex);
       arr.set([c.r, c.g, c.b], i * 3);
+      return hex;
     };
     for (let i = 0; i < n; i++) {
-      put(shirt, i, pick(SHIRTS));
-      put(pants, i, pick(PANTS_C));
-      put(skin, i, pick(SKINS));
-      // Hair most of the year; bright beanies in winter.
-      put(hat, i, winter ? pick(HATS.slice(4)) : pick(HATS));
+      // Colours are kept per person so a ragdoll can wear the same clothes.
+      this.people[i].colors = {
+        shirt: put(shirt, i, pick(SHIRTS)),
+        pants: put(pants, i, pick(PANTS_C)),
+        skin: put(skin, i, pick(SKINS)),
+        // Hair most of the year; bright beanies in winter.
+        hat: put(hat, i, winter ? pick(HATS.slice(4)) : pick(HATS)),
+      };
       phase[i] = Math.random();
     }
     geo.setAttribute('iShirt', new THREE.InstancedBufferAttribute(shirt, 3));
@@ -217,14 +238,8 @@ export class Crowd {
 
     const mesh = new THREE.InstancedMesh(geo, this.material, Math.max(1, n));
     mesh.count = n;
-    const o = new THREE.Object3D();
-    this.people.forEach((p, i) => {
-      o.position.set(p.x, p.y, p.z);
-      o.rotation.set(0, p.yaw, 0);
-      o.scale.setScalar(p.s);
-      o.updateMatrix();
-      mesh.setMatrixAt(i, o.matrix);
-    });
+    this.mesh = mesh;
+    this.people.forEach((p, i) => this.stand(i, true));
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.frustumCulled = false; // spread along the whole trail
@@ -288,6 +303,44 @@ export class Crowd {
     this.group.add(tapeMesh);
   }
 
+  /** Shows person i standing (or hides them while they're a ragdoll). */
+  stand(i, visible) {
+    const p = this.people[i];
+    const o = (this._o ??= new THREE.Object3D());
+    o.position.set(p.x, p.y, p.z);
+    o.rotation.set(0, p.yaw, 0);
+    o.scale.setScalar(visible ? p.s : 0);
+    o.updateMatrix();
+    this.mesh.setMatrixAt(i, o.matrix);
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Knocks person i flying with velocity `push` (m/s). */
+  knock(i, push) {
+    const p = this.people[i];
+    if (p.down) return;
+    p.down = true;
+    this.stand(i, false);
+    const r = new Ragdoll(p, push, this.ground);
+    r.person = i;
+    this.ragdolls.push(r);
+    this.group.add(r.group);
+    if (this.ragdolls.length > MAX_RAGDOLLS) this.getUp(this.ragdolls.shift());
+    this.cheerLevel = 1; // everyone else goes wild
+  }
+
+  getUp(r) {
+    r.dispose();
+    this.people[r.person].down = false;
+    this.stand(r.person, true);
+  }
+
+  /** New run: everyone gets back up. */
+  reset() {
+    for (const r of this.ragdolls) this.getUp(r);
+    this.ragdolls.length = 0;
+  }
+
   /** The crowd near the rider goes wild for a couple of seconds. */
   cheer() {
     this.cheerLevel = 1;
@@ -305,11 +358,12 @@ export class Crowd {
 
   /** A person within `radius` of (x, z), so riding into the crowd crashes. */
   hit(x, z, radius, y = -Infinity) {
-    for (const p of this.people) {
-      if (y > p.y + 1.85 * p.s) continue; // flying over their heads
+    for (let i = 0; i < this.people.length; i++) {
+      const p = this.people[i];
+      if (p.down || y > p.y + 1.85 * p.s) continue; // already down, or flying over their heads
       const dx = x - p.x;
       const dz = z - p.z;
-      if (dx * dx + dz * dz < (radius + 0.3) ** 2) return { x: p.x, z: p.z, r: 0.3, reason: 'Watch the crowd!' };
+      if (dx * dx + dz * dz < (radius + 0.3) ** 2) return { x: p.x, z: p.z, r: 0.3, reason: 'Watch the crowd!', person: i };
     }
     return null;
   }
@@ -318,5 +372,6 @@ export class Crowd {
     this.cheerLevel = Math.max(0, this.cheerLevel - dt * 0.45);
     this.uniforms.uFocus.value.copy(focus);
     this.uniforms.uCheer.value = this.cheerLevel;
+    for (const r of this.ragdolls) r.update(dt);
   }
 }

@@ -8,6 +8,7 @@ export const sharedUniforms = {
   uSnow: { value: 0 }, // 0..1 snow cover (winter)
   uGrassTint: { value: new THREE.Vector3(1, 1, 1) }, // season colour of grass
   uWaterLevel: { value: -1e5 }, // lake surface height, for the shoreline
+  uSunDir: { value: new THREE.Vector3(0.5, 0.6, 0.3) }, // towards the sun (world space)
 };
 
 /**
@@ -42,6 +43,54 @@ export function addSnow(material, strength = 1, threshold = 0.35) {
           float upness = dot(normalize(vNormal), upV);
           float snowAmt = smoothstep(${threshold.toFixed(2)}, ${(threshold + 0.35).toFixed(2)}, upness) * uSnow * ${strength.toFixed(2)};
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.96, 1.0), snowAmt);
+        }`
+      );
+  });
+}
+
+/**
+ * Trees: the crown sways gently in the wind (more towards the top), and
+ * leaves glow a little when the sun shines through them from behind.
+ */
+export function addFoliage(material) {
+  return chain(material, 'foliage', (shader) => {
+    shader.uniforms.uTime = sharedUniforms.uTime;
+    shader.uniforms.uSunDir = sharedUniforms.uSunDir;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uTime;\nattribute float aLeaf;')
+      // The per-tree tint (season colours) only colours the leaves, not the bark.
+      .replace(
+        '#include <color_vertex>',
+        `#include <color_vertex>
+        #ifdef USE_INSTANCING_COLOR
+          vColor.xyz = color.xyz * mix(vec3(0.85), instanceColor.xyz, aLeaf);
+        #endif`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec3 ip = instanceMatrix[3].xyz;
+        #else
+          vec3 ip = vec3(0.0);
+        #endif
+        float bend = pow(max(position.y, 0.0) / 10.0, 2.0);
+        float gust = sin(uTime * 0.9 + ip.x * 0.05 + ip.z * 0.04) * 0.6 + sin(uTime * 2.3 + ip.x * 0.4) * 0.25;
+        transformed.x += gust * bend * 0.18;
+        transformed.z += gust * bend * 0.09;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uSunDir;')
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        {
+          // Back-lit leaves: looking towards the sun through the canopy.
+          vec3 sunV = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
+          vec3 viewV = normalize(vViewPosition);
+          float back = pow(max(dot(viewV, -sunV), 0.0), 4.0); // viewV points at the camera
+          float green = clamp(diffuseColor.g - diffuseColor.r, 0.0, 1.0) * 3.0;
+          totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 1.1, 0.6) * back * green * 0.6;
         }`
       );
   });

@@ -232,6 +232,7 @@ export class Game {
     this.ui.clearToasts();
     this.ui.countdown('');
     this.ui.setRecords(this.records());
+    this.world.crowd.reset();
     this.ui.screen('menu');
   }
 
@@ -346,6 +347,7 @@ export class Game {
     this.stats = { time: 0, topSpeed: 0, maxAir: 0 };
     this.score.reset();
     this.nearMiss.reset();
+    this.world.crowd.reset(); // knocked-over fans get back up
     this.countdownTime = 3;
     this.lastCount = null;
     this.finishTimer = 0;
@@ -564,6 +566,15 @@ export class Game {
       }
       const p = this.bike.pos;
       this.dust.emit(p, this.tmp.set(0, 0.6, 0), Math.min(40, 8 + e.impact * 4), 1.4, 0.9, 1.4);
+    } else if (e.type === 'knock') {
+      // Ploughed into the crowd: they go flying, your combo doesn't survive it.
+      this.audio.land(6 + e.count * 2, 'dirt');
+      this.audio.cheer(0.8);
+      this.chase.addShake(0.35);
+      if (this.state === 'playing') {
+        this.score.lose();
+        this.ui.toast(e.count > 1 ? `${e.count} fans down!` : 'Fan down!', 'bad', 'Combo lost · watch the crowd', 1.2);
+      }
     } else if (e.type === 'crash') {
       this.audio.crash();
       if (this.state === 'playing') this.wipeout(e.reason);

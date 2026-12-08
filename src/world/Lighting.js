@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SKY } from './Sky.js';
+import { sharedUniforms } from './materials.js';
 
 /**
  * Sunlight + sky fill. Only one shadow-casting light is used, and its shadow
@@ -38,6 +39,7 @@ export class Lighting {
     this.sun.color.set(season.sky.sun);
     this.sun.intensity = season.sunIntensity;
     this.sunDir.set(...season.sky.sunDirection).normalize();
+    sharedUniforms.uSunDir.value.copy(this.sunDir);
   }
 
   /** Changes shadow sharpness at runtime (from the graphics setting). */

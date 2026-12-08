@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { addTriplanar, addWind, addSnow } from './materials.js';
+import { addTriplanar, addWind, addSnow, addFoliage } from './materials.js';
 import { clamp, lerp } from '../utils/math.js';
 import { mulberry32 } from '../utils/noise.js';
 
@@ -48,90 +48,137 @@ function paint(geo, fn) {
   return geo;
 }
 
-/** A stylised alpine spruce: trunk plus stacked, jittered cone tiers. */
-function makePine(rng, tiers, radius, height) {
-  const parts = [];
-  const trunkH = height * 0.3;
-  const trunk = new THREE.CylinderGeometry(0.09, 0.2, trunkH, 6, 1);
-  trunk.translate(0, trunkH / 2, 0);
-  const bark = new THREE.Color('#4a3527');
-  parts.push(paint(trunk, (c) => c.copy(bark)));
+/** Marks a tree part as leaves (1) or bark (0): only leaves take the season tint. */
+function leafy(geo, v) {
+  geo.setAttribute('aLeaf', new THREE.Float32BufferAttribute(new Float32Array(geo.attributes.position.count).fill(v), 1));
+  return geo;
+}
 
-  const dark = new THREE.Color('#183020');
-  const light = new THREE.Color('#41683a');
+/**
+ * A stylised alpine spruce: a tapering trunk and stacked tiers of drooping
+ * branches. `hi` = full detail (near the rider) or a lighter version for
+ * distant trees (same shape, fewer triangles).
+ */
+function makePine(rng, tiers, radius, height, hi = true) {
+  const parts = [];
+  const trunkH = height * 0.45;
+  const trunk = new THREE.CylinderGeometry(0.08, 0.24, trunkH, hi ? 8 : 5, 1);
+  trunk.translate(0, trunkH / 2, 0);
+  const barkDark = new THREE.Color('#2e2119');
+  const bark = new THREE.Color('#5a4231');
+  parts.push(leafy(paint(trunk, (c, x, y) => c.copy(barkDark).lerp(bark, clamp(y / trunkH + 0.2, 0, 1))), 0));
+
+  const dark = new THREE.Color('#0f2416');
+  const mid = new THREE.Color('#23462a');
+  const light = new THREE.Color('#4b7340');
+  const hsl = { h: 0, s: 0, l: 0 };
   for (let t = 0; t < tiers; t++) {
     const k = t / (tiers - 1);
-    const r = radius * (1 - k * 0.78);
-    const h = height * 0.36 * (1 - k * 0.3);
-    const y = height * 0.2 + k * height * 0.6;
-    const cone = new THREE.ConeGeometry(r, h, 9, 2);
+    const r = radius * (1 - k * 0.8);
+    const h = height * 0.34 * (1 - k * 0.3);
+    const y = height * 0.17 + k * height * 0.62;
+    // Branch tips: a star of 7–9 points round each tier, at a random twist.
+    const points = 7 + Math.floor(rng() * 3);
+    const twist = rng() * Math.PI * 2;
+    const cone = new THREE.ConeGeometry(r, h, hi ? 16 : 9, hi ? 2 : 1);
     const p = cone.attributes.position;
     for (let i = 0; i < p.count; i++) {
       const px = p.getX(i);
       const py = p.getY(i);
       const pz = p.getZ(i);
-      if (py < h / 2 - 0.01) {
-        // Ragged branch tips that droop a little.
-        const jitter = 0.82 + rng() * 0.36;
-        const rr = Math.hypot(px, pz);
-        p.setXYZ(i, px * jitter, py - (rr / r) * 0.25 * rng(), pz * jitter);
-      }
+      if (py > h / 2 - 0.01) continue; // the tip
+      const ang = Math.atan2(pz, px);
+      const branch = Math.pow(0.5 + 0.5 * Math.cos(ang * points + twist), 2); // 1 at a branch tip
+      const out = 0.72 + branch * 0.42;
+      const rr = Math.hypot(px, pz) / r; // 0 at the centre, 1 at the rim
+      // Tips stick out and droop; the gaps between branches tuck in.
+      p.setXYZ(i, px * out, py - rr * (0.12 + branch * 0.38), pz * out);
     }
     cone.computeVertexNormals();
     cone.translate(0, y + h / 2, 0);
-    parts.push(
+    // Each tier a slightly different green.
+    const tierLight = light.clone();
+    tierLight.getHSL(hsl);
+    tierLight.setHSL(hsl.h + (rng() - 0.5) * 0.04, hsl.s, hsl.l * (0.85 + rng() * 0.3));
+    parts.push(leafy(
       paint(cone, (c, px, py, pz) => {
         const local = clamp((py - y) / h, 0, 1);
-        const rim = Math.hypot(px, pz) / r;
-        c.copy(dark).lerp(light, clamp(local * 0.75 + rim * 0.25, 0, 1));
-      })
+        const rim = clamp(Math.hypot(px, pz) / r, 0, 1);
+        // Dark and shaded deep inside the tree, bright at the sunny branch tips.
+        c.copy(dark).lerp(mid, clamp(rim * 1.3, 0, 1)).lerp(tierLight, clamp(rim * rim * 0.8 + local * 0.35, 0, 1));
+        if (py < y + 0.02 && rim < 0.9) c.multiplyScalar(0.55); // underside
+      }), 1)
     );
   }
   return mergeGeometries(parts);
 }
 
-/** A broadleaf tree (oak / beech): a tall trunk with a rounded, lumpy crown. */
-function makeBroadleaf(rng, radius, height) {
+/** Smooth lumpiness from a direction (the same on shared edges, so no cracks). */
+const lump = (x, y, z, seed) =>
+  1 + 0.16 * Math.sin(x * 5.1 + seed) * Math.sin(y * 4.3 + seed * 1.7) * Math.sin(z * 5.7 + seed * 0.6) + 0.07 * Math.sin(x * 11 + y * 9 + z * 13 + seed);
+
+/** A broadleaf tree (oak / beech): a tall trunk, limbs and a rounded, lumpy crown. */
+function makeBroadleaf(rng, radius, height, hi = true) {
   const parts = [];
   const trunkH = height * 0.55;
-  const trunk = new THREE.CylinderGeometry(0.14, 0.3, trunkH, 7, 1);
+  const trunk = new THREE.CylinderGeometry(0.15, 0.34, trunkH, hi ? 9 : 6, 3);
+  // A slight lean and flare at the roots.
+  const tp = trunk.attributes.position;
+  for (let i = 0; i < tp.count; i++) {
+    const yy = tp.getY(i) / trunkH + 0.5;
+    const flare = 1 + Math.max(0, 0.18 - yy) * 3;
+    tp.setXYZ(i, tp.getX(i) * flare + yy * 0.12, tp.getY(i), tp.getZ(i) * flare);
+  }
+  trunk.computeVertexNormals();
   trunk.translate(0, trunkH / 2, 0);
-  const bark = new THREE.Color('#54402f');
-  parts.push(paint(trunk, (c) => c.copy(bark)));
-  // Two short limbs reaching into the crown.
-  for (const side of [-1, 1]) {
-    const limb = new THREE.CylinderGeometry(0.06, 0.11, height * 0.25, 5, 1);
-    limb.translate(0, height * 0.125, 0);
-    limb.rotateZ(side * 0.6);
-    limb.translate(0, trunkH * 0.75, 0);
-    parts.push(paint(limb, (c) => c.copy(bark)));
+  const barkDark = new THREE.Color('#2f251c');
+  const bark = new THREE.Color('#6a5644');
+  parts.push(leafy(paint(trunk, (c, x, y) => c.copy(barkDark).lerp(bark, clamp(y / trunkH, 0, 1))), 0));
+  for (let l = 0; l < 3; l++) {
+    const limb = new THREE.CylinderGeometry(0.05, 0.12, height * 0.28, 6, 1);
+    limb.translate(0, height * 0.14, 0);
+    limb.rotateZ(0.55 + rng() * 0.3);
+    limb.rotateY((l / 3) * Math.PI * 2 + rng());
+    limb.translate(0.12, trunkH * 0.8, 0);
+    parts.push(leafy(paint(limb, (c) => c.copy(bark)), 0));
   }
 
-  const dark = new THREE.Color('#1f4220');
-  const light = new THREE.Color('#5a8a3a');
-  const blobs = 6;
+  const dark = new THREE.Color('#142e15');
+  const mid = new THREE.Color('#284f23');
+  const light = new THREE.Color('#5f8a3e');
+  const crownY = height * 0.74;
+  const blobs = 9;
   for (let b = 0; b < blobs; b++) {
-    const a = (b / blobs) * Math.PI * 2 + rng();
-    const r = radius * (0.45 + rng() * 0.25);
-    const off = b === 0 ? 0 : radius * (0.35 + rng() * 0.3);
-    const cy = height * (0.68 + rng() * 0.18) + (b === 0 ? height * 0.1 : 0);
-    const blob = new THREE.IcosahedronGeometry(r, 1);
+    const a = (b / blobs) * Math.PI * 2 * 2.3 + rng();
+    const r = radius * (b === 0 ? 0.7 : 0.38 + rng() * 0.22);
+    const off = b === 0 ? 0 : radius * (0.4 + rng() * 0.35);
+    const cy = crownY + (b === 0 ? height * 0.05 : (rng() - 0.35) * height * 0.24);
+    const blob = new THREE.IcosahedronGeometry(r, hi ? 1 : 0);
     const p = blob.attributes.position;
+    const seed = rng() * 10;
     for (let i = 0; i < p.count; i++) {
-      const j = 0.85 + rng() * 0.3; // lumpy leaves
-      p.setXYZ(i, p.getX(i) * j, p.getY(i) * j * 0.85, p.getZ(i) * j);
+      const x = p.getX(i) / r;
+      const y = p.getY(i) / r;
+      const z = p.getZ(i) / r;
+      const j = lump(x, y, z, seed);
+      p.setXYZ(i, p.getX(i) * j, p.getY(i) * j * 0.8 - (y < 0 ? r * 0.08 : 0), p.getZ(i) * j);
     }
     blob.computeVertexNormals();
     const bx = Math.cos(a) * off;
     const bz = Math.sin(a) * off;
     blob.translate(bx, cy, bz);
-    parts.push(
-      paint(blob, (c, px, py) => {
-        c.copy(dark).lerp(light, clamp((py - cy + r) / (2 * r), 0, 1) * 0.9);
-      })
+    parts.push(leafy(
+      paint(blob, (c, px, py, pz) => {
+        // Shade by how deep inside the whole crown a point is, and by height.
+        const dx = px;
+        const dy = (py - crownY) / 0.8;
+        const out = clamp(Math.hypot(dx, dy, pz) / (radius * 1.1), 0, 1);
+        const up = clamp((py - (crownY - radius)) / (radius * 2), 0, 1);
+        c.copy(dark).lerp(mid, out).lerp(light, clamp(out * out * 0.7 + up * 0.35 - 0.15, 0, 1));
+      }), 1)
     );
   }
-  // mergeGeometries needs matching attributes: drop index/uv differences.
+  // mergeGeometries needs every part the same: non-indexed, no uvs.
   return mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)).map((g) => {
     g.deleteAttribute('uv');
     return g;
@@ -270,13 +317,17 @@ export class Vegetation {
 
     // --- Trees -------------------------------------------------------------
     // Three spruces, then two broadleaf trees (only on trails with `broadleaf`).
+    // Each tree shape is built twice: detailed (near) and light (far). Their own
+    // random numbers keep both versions identical in shape.
     const treeHeights = [9, 11.5, 7.5, 10, 13];
-    const treeGeos = treeHeights.slice(0, 3).map((h, k) => makePine(rng, [5, 6, 4][k], [2.1, 1.8, 2.3][k], h));
-    const leafRng = mulberry32(trail.seed + 41); // separate, so other trails' forests don't move
-    treeGeos.push(makeBroadleaf(leafRng, 3.2, treeHeights[3]), makeBroadleaf(leafRng, 3.8, treeHeights[4]));
+    const build = (k, hi) => {
+      const r = mulberry32(trail.seed + 41 + k);
+      return k < 3 ? makePine(r, [5, 6, 4][k], [2.1, 1.8, 2.3][k], treeHeights[k], hi) : makeBroadleaf(r, k === 3 ? 3.2 : 3.8, treeHeights[k], hi);
+    };
+    const treeGeos = treeHeights.map((h, k) => ({ hi: build(k, true), lo: build(k, false) }));
     const broadleaf = trail.broadleaf ?? 0;
     const treeGap = trail.treeGap ?? 2.4; // clear ground between the trail edge and the trees
-    const treeMat = addSnow(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0 }), 1, 0.15);
+    const treeMat = addFoliage(addSnow(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0 }), 1, 0.15));
     const trees = new Map(); // "chunk:variant" -> matrices/colours
     const tint = new THREE.Color();
     const pushTree = (bucketKey, x, y, z, s) => {
@@ -313,7 +364,8 @@ export class Vegetation {
       const s = 0.75 + rng() * 0.7;
       const v = broadleaf > 0 && rng() < broadleaf ? 3 + Math.floor(rng() * 2) : Math.floor(rng() * 3);
       const y = terrain.heightAt(x, z);
-      const sy = pushTree(`${chunkOf(z)}:${v}`, x, y, z, s);
+      // Trees near the trail switch to full detail when you get close.
+      const sy = pushTree(`${chunkOf(z)}:${d < 32 ? 'near' : 'side'}:${v}`, x, y, z, s);
       if (d < 40) this.colliders.insert(x, z, 0.32 * s, y - 0.25 + treeHeights[v] * sy);
     }
 
@@ -328,14 +380,20 @@ export class Vegetation {
         if (noise(x / 160, z / 160) < -0.1) continue;
         if (farBounds.heightAt(x, z) < waterLevel + 2) continue; // not in the lake
         const v = broadleaf > 0 && rng() < broadleaf ? 3 : Math.floor(rng() * 3);
-        pushTree(`far:${v}`, x, farBounds.heightAt(x, z) - 0.6, z, 1.1 + rng() * 0.8);
+        pushTree(`far:far:${v}`, x, farBounds.heightAt(x, z) - 0.6, z, 1.1 + rng() * 0.8);
       }
     }
 
+    this.lodMeshes = [];
     for (const [key, b] of trees) {
-      const v = Number(key.split(':')[1]);
-      const mesh = new THREE.InstancedMesh(treeGeos[v], treeMat, b.m.length);
-      const far = key.startsWith('far');
+      const [, band, vs] = key.split(':');
+      const geos = treeGeos[Number(vs)];
+      const mesh = new THREE.InstancedMesh(geos.lo, treeMat, b.m.length);
+      const far = band === 'far';
+      if (band === 'near') {
+        mesh.userData.lod = geos;
+        this.lodMeshes.push(mesh);
+      }
       b.m.forEach((m, i) => {
         mesh.setMatrixAt(i, m);
         mesh.setColorAt(i, b.c[i]);
@@ -347,6 +405,7 @@ export class Vegetation {
       this.group.add(mesh);
     }
     this.treeMeshes = this.group.children.slice();
+    this.treeGeos = treeGeos;
 
     // --- Boulders ----------------------------------------------------------
     const rockGeos = [makeRock(noise, 1.3), makeRock(noise, 7.9), makeRock(noise, 15.2)];
@@ -464,6 +523,24 @@ export class Vegetation {
       mesh.receiveShadow = true;
       mesh.computeBoundingSphere();
       this.group.add(mesh);
+    }
+  }
+
+  /** Level of detail: full-detail trees only in the chunks near the camera. */
+  update(camPos) {
+    for (const m of this.lodMeshes) {
+      const bs = m.boundingSphere;
+      const d = camPos.distanceTo(bs.center) - bs.radius;
+      const geo = d < 60 ? m.userData.lod.hi : m.userData.lod.lo;
+      if (m.geometry !== geo) m.geometry = geo;
+    }
+  }
+
+  /** Tree geometries not currently on screen aren't freed with the scene. */
+  dispose() {
+    for (const g of this.treeGeos) {
+      g.hi.dispose();
+      g.lo.dispose();
     }
   }
 }

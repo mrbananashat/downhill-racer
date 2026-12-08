@@ -264,7 +264,10 @@ export class BikeController {
     // --- Obstacles -----------------------------------------------------------------
     const r = this.vehicle.hitRadius;
     const hit = this.world.hitObstacle(this.pos.x, this.pos.z, r, this.pos.y);
-    if (hit) {
+    if (hit && hit.person !== undefined && this.speed > 3) {
+      // Spectators don't stop you: they go flying (ragdolls) and you lose speed.
+      this.knockFans(r);
+    } else if (hit) {
       if (this.speed > 5) {
         this.crash(hit.reason ?? 'Bailed!');
       } else {
@@ -277,6 +280,27 @@ export class BikeController {
         this.speed *= 0.3;
       }
     }
+  }
+
+  /** Sends every spectator you're touching flying, and slows you down. */
+  knockFans(r) {
+    const crowd = this.world.crowd;
+    const fx = Math.sin(this.moveYaw);
+    const fz = Math.cos(this.moveYaw);
+    let hit;
+    let count = 0;
+    while ((hit = crowd.hit(this.pos.x, this.pos.z, r, this.pos.y)) && count < 8) {
+      // Thrown forwards with the bike, away from its path, and up.
+      const ax = hit.x - this.pos.x;
+      const az = hit.z - this.pos.z;
+      const side = Math.sign(ax * fz - az * fx) || 1;
+      const v = this.speed;
+      const push = new THREE.Vector3(fx * v * 0.75 + fz * side * v * 0.25, 2.5 + v * 0.18, fz * v * 0.75 - fx * side * v * 0.25);
+      crowd.knock(hit.person, push);
+      count++;
+    }
+    this.speed *= Math.pow(0.82, count);
+    this.events.push({ type: 'knock', count });
   }
 
   takeOff(c) {
