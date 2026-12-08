@@ -369,13 +369,6 @@ export class AudioEngine {
   }
 
   /** Landing: low thud + dirt/snow crunch, scaled by impact speed. */
-  /** Riding into a stream: a watery whoosh (k = 0…1, how fast). */
-  splash(k) {
-    if (!this.ctx) return;
-    this.burst({ type: 'bandpass', freq: 1400 + k * 900, q: 0.5, peak: 0.12 + k * 0.3, decay: 0.35 + k * 0.35 });
-    this.burst({ type: 'lowpass', freq: 420, peak: 0.08 + k * 0.18, decay: 0.22, delay: 0.03 });
-  }
-
   land(impact, surface) {
     if (!this.ctx) return;
     const k = Math.min(1, impact / 9);

@@ -78,6 +78,7 @@ export class UI {
       h.pickTrail(b.dataset.trail);
     });
     for (const b of document.querySelectorAll('#season-row button')) b.addEventListener('click', () => h.season(b.dataset.season));
+    for (const b of document.querySelectorAll('#time-row button')) b.addEventListener('click', () => h.time(b.dataset.time));
     for (const b of document.querySelectorAll('#mode-row button[data-mode]')) b.addEventListener('click', () => h.mode(b.dataset.mode));
     click('btn-daily', h.daily);
     // Rider name: saved when you leave the box or press Enter.
@@ -278,6 +279,10 @@ export class UI {
     $('menu-ride').textContent = '';
     $('menu-length').textContent = '–';
     $('menu-jumps').textContent = '–';
+  }
+
+  previewTime(id) {
+    for (const b of document.querySelectorAll('#time-row button')) b.classList.toggle('on', b.dataset.time === id);
   }
 
   previewSeason(id) {

@@ -54,6 +54,7 @@
         <div class="touch-left">
           <button data-action="left" aria-label="Steer left">◀</button>
           <button data-action="right" aria-label="Steer right">▶</button>
+          <button data-action="wheelie" class="wheelie" aria-label="Wheelie">WHEELIE</button>
         </div>
         <div class="touch-right">
           <button data-action="trickA" class="small trick" id="touch-trick-a">WHIP</button>
@@ -110,6 +111,12 @@
             <button data-season="autumn">Autumn</button>
             <button data-season="winter">Winter</button>
           </div>
+          <div class="season-row time-row" id="time-row">
+            <button data-time="morning">Morning</button>
+            <button data-time="day">Midday</button>
+            <button data-time="sunset">Sunset</button>
+            <button data-time="night">Night</button>
+          </div>
           <div id="loading">
             <div class="bar"><div class="fill" id="loading-fill"></div></div>
             <div class="loading-label" id="loading-label">Loading…</div>
@@ -131,6 +138,13 @@
             <div><kbd>A</kbd><kbd>D</kbd> Spin · <kbd>W</kbd><kbd>S</kbd> Front / back flip</div>
             <div><kbd>Shift</kbd> Superman · <kbd>Space</kbd> No Hander · both = Nothing</div>
             <div><kbd>Q</kbd> Tailwhip · <kbd>E</kbd> Can Can (4x4: <kbd>Q</kbd><kbd>E</kbd> Barrel roll) — let go before landing!</div>
+            <div><kbd>F</kbd> Wheelie (feather the throttle to hold it)</div>
+          </div>
+          <div class="pad-help">
+            <div class="help-head">🎮 Controller</div>
+            <div><kbd>RT</kbd> Throttle · <kbd>LT</kbd> Brake · <kbd>L-stick</kbd>/<kbd>✚</kbd> Steer</div>
+            <div><kbd>Bottom</kbd> Hop · <kbd>RB</kbd> Drift · <kbd>LB</kbd> or stick back: Wheelie</div>
+            <div><kbd>Left</kbd> Tailwhip · <kbd>Top</kbd> Can Can · <kbd>Start</kbd> Pause · <kbd>Select</kbd> Camera</div>
           </div>
           <div class="touch-help">
             In the air: ◀ ▶ spin · PEDAL / BRAKE flip · DRIFT Superman · JUMP No Hander · WHIP Tailwhip · CAN CAN (4x4: ROLL buttons barrel roll). Chain tricks, drifts and near misses to build your combo — a crash ends a solo run.

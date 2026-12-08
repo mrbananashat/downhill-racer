@@ -25,6 +25,7 @@ export class Lighting {
     s.camera.far = 320;
     s.bias = -0.0004;
     s.normalBias = 0.045;
+    s.radius = 2.5; // softer shadow edges
     this.texel = (extent * 2) / 2048;
     scene.add(this.sun);
     scene.add(this.sun.target);

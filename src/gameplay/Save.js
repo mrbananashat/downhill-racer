@@ -33,6 +33,7 @@ function defaults() {
     settings: { ...DEFAULT_SETTINGS },
     trail: 'pine-hollow',
     season: 'summer',
+    time: 'day', // time of day: morning | day | sunset | night
     mode: 'score', // 'score' (solo run) | 'race' (against computer riders)
     name: 'Rider', // shown to rivals and online friends
     achievements: {}, // id -> time unlocked

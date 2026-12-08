@@ -12,6 +12,9 @@ export const SKY = {
   sun: '#ffe4ba',
   // Sun direction: behind-right of the rider (who rides towards -Z), mid-afternoon.
   sunDirection: new THREE.Vector3(0.55, 0.52, 0.65).normalize(),
+  clouds: '#ffffff', // cloud colour (time of day)
+  glow: 1, // strength of the haze around the sun
+  stars: 0, // night sky
 };
 
 const srgbVec = (hex) => {
@@ -41,6 +44,9 @@ export function createSkyDome() {
     uSunDir: { value: SKY.sunDirection.clone() },
     uTime: { value: 0 },
     uEnvMode: { value: 0 },
+    uClouds: { value: linearVec(SKY.clouds) },
+    uGlow: { value: SKY.glow },
+    uStars: { value: SKY.stars },
   };
   const material = new THREE.ShaderMaterial({
     uniforms,
@@ -57,7 +63,8 @@ export function createSkyDome() {
       }`,
     fragmentShader: /* glsl */ `
       uniform vec3 uZenith, uHorizonLinear, uHorizonOut, uGround, uSun, uSunDir;
-      uniform float uTime, uEnvMode;
+      uniform float uTime, uEnvMode, uGlow, uStars;
+      uniform vec3 uClouds;
       varying vec3 vDir;
 
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -77,15 +84,28 @@ export function createSkyDome() {
         float h = d.y;
         vec3 col = mix(uHorizonLinear, uZenith, pow(clamp(h, 0.0, 1.0), 0.5));
         float sd = max(dot(d, uSunDir), 0.0);
-        col += uSun * (pow(sd, 8.0) * 0.35 + pow(sd, 90.0) * 0.6);
-        col += uSun * smoothstep(0.9993, 0.9996, sd) * 6.0;
+        col += uSun * (pow(sd, 8.0) * 0.35 * uGlow + pow(sd, 90.0) * 0.6 * min(uGlow, 1.4));
+        // The sun's disc – or at night a bigger, softer moon.
+        col += uSun * (uStars > 0.5 ? smoothstep(0.99955, 0.99975, sd) * 1.6 : smoothstep(0.9993, 0.9996, sd) * 6.0);
+
+        // Stars: a sprinkle of twinkling points, fading out near the horizon.
+        if (uStars > 0.5 && h > 0.0 && uEnvMode < 0.5) {
+          vec3 p = d * 240.0;
+          vec3 cell = floor(p);
+          float r = hash(cell.xy + cell.z * 17.13);
+          if (r > 0.986) {
+            float s = smoothstep(0.22, 0.0, length(fract(p) - 0.5));
+            float tw = 0.65 + 0.35 * sin(uTime * 2.7 + r * 400.0);
+            col += vec3(0.85, 0.9, 1.0) * s * tw * (r - 0.986) * 160.0 * smoothstep(0.03, 0.3, h);
+          }
+        }
 
         // Soft clouds projected onto a high plane.
         if (h > 0.0) {
           vec2 uv = d.xz / (h + 0.15) * 1.3 + vec2(uTime * 0.006, uTime * 0.002);
           float c = fbm(uv);
           c = smoothstep(0.52, 0.85, c) * smoothstep(0.0, 0.18, h);
-          vec3 cloudCol = mix(vec3(1.0), uSun, 0.3) * (0.9 + 0.5 * pow(sd, 4.0));
+          vec3 cloudCol = mix(uClouds, uSun, 0.3 * (1.0 - uStars)) * (0.9 + 0.5 * pow(sd, 4.0) * uGlow);
           col = mix(col, cloudCol, c * 0.8);
         }
         if (uEnvMode > 0.5) col = mix(col, uGround, smoothstep(0.02, -0.2, h));

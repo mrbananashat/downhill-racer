@@ -77,6 +77,9 @@ export class BikeController {
     this.jumpBuffer = 0;
     this.trackIndex = i;
     this.lat = 0;
+    this.wheelie = 0; // how far the front wheel is lifted (radians)
+    this.wheelieLift = 0; // the model rises by this so the bike pivots on its back wheel
+    this.wheelieTime = 0;
     // Tricks.
     this.flip = 0; // extra pitch rotation from flips (radians, unwrapped)
     this.airPitch = 0; // pitch from the jump's arc, without the flip
@@ -169,8 +172,25 @@ export class BikeController {
 
       this.speed = clamp(this.speed + acc * dt, 0, this.stats.topSpeed);
 
+      // --- Wheelie ------------------------------------------------------------
+      // Hold wheelie to lift the front. Throttle lifts it higher – too much
+      // and you loop out – and the brake brings it down. Not for 4x4s.
+      if (c.wheelie && !this.vehicle.halfTrack && this.speed > 2.5 && !this.drifting) {
+        const target = 0.36 + (c.pedal ? 0.36 : 0) - (c.brake ? 0.5 : 0);
+        this.wheelie = damp(this.wheelie, Math.max(0, target), c.pedal ? 1.5 : 3.2, dt);
+        if (this.wheelie > 0.64) {
+          this.endWheelie();
+          this.crash('Looped out!');
+          return;
+        }
+      } else {
+        this.wheelie = damp(this.wheelie, 0, 6, dt);
+      }
+      if (this.wheelie > 0.2) this.wheelieTime += dt;
+      else if (this.wheelie < 0.08) this.endWheelie();
+
       // --- Steering --------------------------------------------------------
-      const grip = this.drifting ? 1.6 : 1;
+      const grip = (this.drifting ? 1.6 : 1) * (1 - Math.min(0.55, this.wheelie));
       let rate = lerp(2.3, 1.05, clamp(this.speed / 24, 0, 1)) * clamp(this.speed / 2.5, 0, 1) * grip * this.stats.handling * this.grip;
       // Road racers: the tyres can only hold so much, so the faster you go the wider you turn.
       if (this.vehicle.maxLateral) rate = Math.min(rate, (this.vehicle.maxLateral * this.grip * this.stats.handling) / Math.max(this.speed, 1));
@@ -247,8 +267,9 @@ export class BikeController {
       this.airPitch = damp(this.airPitch, -Math.atan2(this.vy, Math.max(this.speed, 1)) * 0.7, 2.5, dt);
       this.pitch = this.airPitch + this.flip;
     } else {
-      this.pitch = damp(this.pitch, g.pitch, 18, dt);
+      this.pitch = damp(this.pitch, g.pitch - this.wheelie, 18, dt);
     }
+    this.wheelieLift = damp(this.wheelieLift, this.airborne ? 0 : this.vehicle.halfWheelbase * Math.sin(this.wheelie), 25, dt);
     // 4x4s sit on the ground across their width too (lean adds body roll).
     this.roll = this.airborne ? damp(this.roll, 0, 2, dt) : damp(this.roll, g.roll, 14, dt);
 
@@ -307,7 +328,15 @@ export class BikeController {
     this.events.push({ type: 'knock', count });
   }
 
+  /** A wheelie has come down: score it if it lasted. */
+  endWheelie() {
+    if (this.wheelieTime > 0.8) this.events.push({ type: 'wheelie', time: this.wheelieTime });
+    this.wheelieTime = 0;
+  }
+
   takeOff(c) {
+    this.endWheelie();
+    this.wheelie = 0;
     this.events.push({ type: 'takeoff' });
     this.airborne = true;
     this.airTime = 0;
@@ -459,6 +488,8 @@ export class BikeController {
     this.crashed = true;
     this.crashTime = 0;
     this.crashSide = this.lean >= 0 ? 1 : -1;
+    this.wheelie = 0;
+    this.wheelieTime = 0;
     this.airborne = false;
     this.pitch = wrapAngle(this.pitch);
     this.flip = 0;

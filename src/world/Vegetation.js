@@ -301,7 +301,7 @@ function makeFlowers(rng) {
  * bucketed into chunks along the trail so off-screen chunks are culled.
  */
 export class Vegetation {
-  constructor({ track, terrain, jumps, rng, noise, textures, quality, farBounds, season, trail, waterLevel = -1e5, wet = () => false }) {
+  constructor({ track, terrain, jumps, rng, noise, textures, quality, farBounds, season, trail, waterLevel = -1e5 }) {
     const look = season.tree;
     this.group = new THREE.Group();
     this.group.name = 'vegetation';
@@ -361,7 +361,6 @@ export class Vegetation {
       terrain.normalAt(x, z, nrm);
       if (nrm.y < 0.72) continue; // too steep (rock)
       if (terrain.heightAt(x, z) < waterLevel + 1.5) continue; // not in the lake
-      if (wet(x, z)) continue; // or a stream
       const s = 0.75 + rng() * 0.7;
       const v = broadleaf > 0 && rng() < broadleaf ? 3 + Math.floor(rng() * 2) : Math.floor(rng() * 3);
       const y = terrain.heightAt(x, z);
@@ -418,7 +417,6 @@ export class Vegetation {
     addSnow(rockMat, 1, 0.3);
     const rocks = new Map();
     const pushRock = (x, z, size, embed) => {
-      if (wet(x, z)) return;
       terrain.normalAt(x, z, nrm);
       dummy.position.set(x, terrain.heightAt(x, z) - size * embed, z);
       dummy.quaternion.setFromUnitVectors(up, nrm);
@@ -481,7 +479,6 @@ export class Vegetation {
         const x = track.px[i] + track.rightX(i) * lat + track.tx[i] * along;
         const z = track.pz[i] + track.rightZ(i) * lat + track.tz[i] * along;
         if (jumps.heightAt(x, z) > 0) continue;
-        if (wet(x, z, 0.3)) continue;
         terrain.normalAt(x, z, nrm);
         if (nrm.y < 0.8) continue;
         dummy.position.set(x, terrain.heightAt(x, z) - 0.02, z);

@@ -26,6 +26,8 @@ import { Achievements, ACHIEVEMENTS } from './gameplay/Achievements.js';
 import { Falls, bump } from './gameplay/Falls.js';
 import { Net } from './net/Net.js';
 import { RemoteRiders, packState } from './net/RemoteRiders.js';
+import { PadNav } from './ui/PadNav.js';
+import { applyTime, timeById } from './world/TimeOfDay.js';
 
 const PHYSICS_STEP = 1 / 120;
 // Coins (earned at the end of every run, even a crash – no pickups on the trail).
@@ -105,6 +107,30 @@ export class Game {
       else this.togglePause();
     });
     this.input.on('camera', () => this.nextCamera());
+    // Controllers: move around the menus, Start rides / pauses.
+    this.padNav = new PadNav();
+    this.input.on('nav', (dir) => {
+      if (this.padNav.move(dir) !== false) this.audio.ui('select');
+    });
+    this.input.on('confirm', () => this.padNav.press());
+    this.input.on('back', () => {
+      if (this.overlay || this.state === 'replay') this.input.emit('pause');
+      else if (this.state === 'paused') this.togglePause();
+    });
+    this.input.on('start', () => {
+      if ((this.state === 'menu' && !this.overlay) || this.state === 'finished') {
+        this.padNav.clear();
+        this.padNav.press(); // the screen's main button: Ride / Ride again
+      } else this.input.emit('pause');
+    });
+    this.input.on('padconnect', (name) => {
+      document.body.classList.add('pad');
+      this.ui.toast(`🎮 ${name} connected`, 'good', 'Press the bottom button or Start to ride', 2.2);
+    });
+    this.input.on('paddisconnect', (name) => {
+      if (!this.input.gamepad()) document.body.classList.remove('pad');
+      this.ui.toast(`${name} disconnected`, '', '', 1.6);
+    });
     this.input.on('restart', () => {
       if (this.runMode === 'online' && this.state !== 'menu') return; // no restarts mid online race
       if (['playing', 'paused', 'finished', 'countdown', 'replay'].includes(this.state)) this.startRun();
@@ -121,6 +147,7 @@ export class Game {
       trail: (dir) => this.changeTrail(dir),
       pickTrail: (id) => this.changeTrail(0, id),
       season: (id) => this.changeSeason(id),
+      time: (id) => this.changeTime(id),
       mode: (m) => this.setMode(m),
       daily: () => this.playDaily(),
       achievements: () => this.openAchievements(),
@@ -181,7 +208,9 @@ export class Game {
     this.state = 'loading';
     this.ui.setBusy(true);
     const trail = trailById(trailId);
-    const season = seasonById(seasonId);
+    const time = timeById(this.save.data.time);
+    const season = applyTime(seasonById(seasonId), time);
+    this.ui.previewTime(time.id);
 
     this.endReplay(true);
     this.rivals?.dispose();
@@ -189,7 +218,7 @@ export class Game {
     this.falls?.clear();
     this.remote?.dispose();
     this.remote = null;
-    const keep = [this.bikeModel?.root, this.dust?.points, this.spray?.points].filter(Boolean);
+    const keep = [this.bikeModel?.root, this.dust?.points, this.headlight, this.headlight?.target].filter(Boolean);
     this.world?.dispose(keep);
     const scene = new THREE.Scene();
     const world = new World(scene, this.renderer, this.quality, trail, season);
@@ -204,14 +233,18 @@ export class Game {
       this.bike = new BikeController(world);
       this.chase = new ChaseCamera(this.camera, world);
       this.dust = new Dust(scene);
-      this.spray = new Dust(scene, 400); // water thrown up in streams
-      this.spray.material.uniforms.uColor.value.set('#eaf6ff');
       this.nearMiss = new NearMiss(world);
     } else {
       this.bike.world = this.chase.world = this.nearMiss.world = world;
       scene.add(this.dust.points);
-      scene.add(this.spray.points);
     }
+    // Your headlight (always in the scene so lights never change count; off by day).
+    if (!this.headlight) {
+      this.headlight = new THREE.SpotLight('#fff1d6', 0, 80, 0.6, 0.55, 1.1);
+      this.headlight.name = 'headlight';
+    }
+    this.headlight.intensity = season.headlight ? 260 : 0;
+    scene.add(this.headlight, this.headlight.target);
     const surface = SURFACES[trail.surface] ?? SURFACES.dirt;
     this.bike.grip = season.grip * surface.grip; // snow and loose gravel both slide
     this.bike.trailDrag = trail.drag ?? 1;
@@ -240,7 +273,7 @@ export class Game {
     if (this.pendingWorld) {
       const [t, s] = this.pendingWorld;
       this.pendingWorld = null;
-      if (t !== trail.id || s !== season.id) await this.loadWorld(t, s);
+      if (t !== trail.id || s !== season.id || this.save.data.time !== time.id) await this.loadWorld(t, s);
     }
   }
 
@@ -259,6 +292,25 @@ export class Game {
       this.net.sendRoster({ trail: next, season: this.save.data.season });
       this.renderLobby();
     }
+  }
+
+  changeTime(id) {
+    if ((this.state !== 'menu' && this.state !== 'loading') || id === this.save.data.time) return;
+    this.save.setChoice('time', id);
+    this.ui.previewTime(id);
+    this.loadWorld(this.save.data.trail, this.save.data.season);
+  }
+
+  /** The headlight shines where the bike points. */
+  aimHeadlight() {
+    const h = this.headlight;
+    if (!h || !h.intensity) return;
+    const b = this.state === 'replay' && this.replay ? this.replay.proxies[0] : this.bike;
+    const fx = Math.sin(b.yaw);
+    const fz = Math.cos(b.yaw);
+    h.position.set(b.pos.x + fx * 0.7, b.pos.y + 1.15, b.pos.z + fz * 0.7);
+    h.target.position.set(b.pos.x + fx * 20, b.pos.y - 1.5 - b.pitch * 12, b.pos.z + fz * 20);
+    h.target.updateMatrixWorld();
   }
 
   changeSeason(id) {
@@ -648,6 +700,8 @@ export class Game {
     this.timer.update();
     const dt = Math.min(this.timer.getDelta(), 0.05);
     const bike = this.bike;
+    this.input.poll(dt, this.state !== 'playing' && this.state !== 'countdown');
+    if (this.state === 'playing' || this.state === 'countdown') this.padNav.current && this.padNav.clear();
     // While a new trail/season is generating, keep showing the last frame.
     if (this.state === 'loading') {
       this.audio.update(dt, null, { active: false, surface: 'dirt' });
@@ -718,7 +772,6 @@ export class Game {
       const focus = this.state === 'replay' ? this.replay.proxies[0].pos : bike.pos;
       this.world.update(dt, this.camera, this.tmp.copy(focus).addScaledVector(this.forward(), 12));
       this.dust.update(dt, this.renderer, this.camera);
-      this.spray.update(dt, this.renderer, this.camera);
     }
     if (this.state === 'playing' || this.state === 'finished' || this.state === 'countdown' || this.state === 'paused') {
       const sc = this.score;
@@ -736,6 +789,7 @@ export class Game {
     this.audio.update(dt, heard, { active: live, surface: this.surface(), crowd: live ? this.world.crowd.nearness(heard.pos) : 0 });
 
     // Resolution changes must happen before rendering, or a blank frame flashes.
+    this.aimHeadlight();
     this.scaler.update(dt);
     this.renderer.render(this.scene, this.camera);
   }
@@ -783,8 +837,6 @@ export class Game {
       }
     }
 
-    this.water(dt);
-
     // Events first: a crash this frame must end the run before more scoring.
     for (const e of bike.events) this.handleEvent(e);
     bike.events.length = 0;
@@ -799,51 +851,17 @@ export class Game {
     this.emitDust(dt);
   }
 
-  /** Is this bike riding through a stream? */
-  inWater(b) {
-    const S = this.world.streams;
-    if (b.airborne || b.crashed || S.frozen) return false;
-    const level = S.waterAt(b.pos.x, b.pos.z);
-    return level != null && b.pos.y < level + 0.15;
-  }
-
-  /** Streams: water slows you down and sprays up; hitting a ford fast scores a Splash. */
-  water(dt) {
-    const b = this.bike;
-    const drag = (v) => (2.5 + 0.02 * v * v) * dt;
-    for (const r of this.rivals?.list ?? []) if (this.inWater(r.bike)) r.bike.speed = Math.max(0, r.bike.speed - drag(r.bike.speed));
-    const wet = this.inWater(b);
-    if (wet) {
-      const v = b.speed;
-      b.speed = Math.max(0, v - drag(v));
-      // Spray off both sides of the front wheel, more the faster you go.
-      this.sprayAcc = (this.sprayAcc ?? 0) + v * 2.2 * dt;
-      const n = Math.floor(this.sprayAcc);
-      if (n > 0) {
-        this.sprayAcc -= n;
-        const fx = Math.sin(b.moveYaw);
-        const fz = Math.cos(b.moveYaw);
-        for (const side of [-1, 1]) {
-          const vel = this.tmp2.set(fz * side * (1 + v * 0.12) + fx * v * 0.25, 1.5 + v * 0.14, -fx * side * (1 + v * 0.12) + fz * v * 0.25);
-          this.spray.emit(this.tmp.set(b.pos.x + fx * 0.5, b.pos.y + 0.15, b.pos.z + fz * 0.5), vel, Math.ceil(n / 2), 0.35, 0.45 + v * 0.015, 0.7);
-        }
-      }
-    }
-    if (wet && !this.wasWet && b.speed > 4) {
-      const k = Math.min(1, b.speed / 20);
-      this.audio.splash(k);
-      this.chase.addShake(0.12 + k * 0.15);
-      this.spray.emit(this.tmp.copy(b.pos).setY(b.pos.y + 0.2), this.tmp2.set(0, 2 + k * 3, 0), Math.round(14 + k * 26), 1.2, 0.7, 0.9);
-      if (this.state === 'playing' && b.speed > 9) {
-        this.score.action('Splash!', 150 + Math.round(b.speed * 8), 'Through the ford', 'good');
-        this.achievements.check({ event: 'splash', speed: b.speed });
-      }
-    }
-    this.wasWet = wet;
-  }
-
   handleEvent(e) {
-    if (e.type === 'takeoff') {
+    // Feel it through the controller.
+    if (e.type === 'crash') this.input.rumble(1, 0.8, 420);
+    else if (e.type === 'land' && e.impact > 3) this.input.rumble(clamp(e.impact / 16, 0, 0.8), clamp(e.impact / 10, 0, 1), 140);
+    if (e.type === 'wheelie') {
+      if (this.state === 'playing') {
+        const pts = Math.round(90 * e.time ** 1.35);
+        this.score.action('Wheelie', pts, `${e.time.toFixed(1)}s on one wheel`, 'good');
+        this.achievements.check({ event: 'wheelie', time: e.time });
+      }
+    } else if (e.type === 'takeoff') {
       this.recorder.takeOff();
       if (this.bike.speed > 8) this.audio.takeoff();
     } else if (e.type === 'land') {

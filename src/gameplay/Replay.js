@@ -16,7 +16,7 @@ import * as THREE from 'three';
 // The bike fields copied into each snapshot, in order.
 const FIELDS = [
   'yaw', 'moveYaw', 'pitch', 'lean', 'roll', 'barrel', 'whip', 'superman', 'noHander', 'canCan',
-  'steer', 'slip', 'speed', 'vy', 'landingCrouch', 'trackIndex', 'airTime',
+  'steer', 'slip', 'speed', 'vy', 'landingCrouch', 'trackIndex', 'airTime', 'wheelieLift',
 ];
 const FLAGS = ['airborne', 'braking', 'pedalling', 'drifting', 'crashed'];
 // pos (3) + suspension (2) + fields + flags

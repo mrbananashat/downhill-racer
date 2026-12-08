@@ -175,6 +175,7 @@ export class RoadBikeModel {
 
   update(dt, bike) {
     this.root.position.copy(bike.pos);
+    this.root.position.y += bike.wheelieLift ?? 0; // pivot a wheelie on the back wheel
     this.root.rotation.set(bike.pitch, bike.yaw, bike.lean);
 
     const cf = bike.suspension.front;
